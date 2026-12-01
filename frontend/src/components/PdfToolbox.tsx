@@ -31,6 +31,7 @@ import {
   FileSearch,
   Archive,
   Plus,
+  Sparkles,
 } from "lucide-react";
 
 import Dropzone from "@/components/Dropzone";
@@ -49,6 +50,7 @@ import { formatBytes } from "@/lib/imageProcessor";
 import { exportBatchFiles } from "@/lib/batchQueueManager";
 import {
   convertPdfToWord,
+  type PdfToWordMode,
   convertWordToPdf,
   mergePdfs,
   splitPdf,
@@ -127,6 +129,7 @@ export default function PdfToolbox({
   const [conversionQuality, setConversionQuality] = useState<
     "light" | "standard" | "high"
   >("high");
+  const [pdfToWordMode, setPdfToWordMode] = useState<PdfToWordMode>("auto");
 
   // PDF to Word thumbnail preview state
   const [pdfToWordThumb, setPdfToWordThumb] = useState<{
@@ -315,6 +318,23 @@ export default function PdfToolbox({
     try {
       let resultBlob: Blob;
       let resultFilename: string;
+      let usedEngine: string | undefined;
+
+      const formatEngineBadge = (eng?: string) => {
+        if (eng === "exact-layout") {
+          return lang === "en" ? "Exact-Layout Fidelity Engine" : "高精度精确版面引擎";
+        }
+        if (eng === "word-com") {
+          return lang === "en" ? "Word Native Reflow Engine" : "Word 原生流式引擎";
+        }
+        if (eng === "native-layout") {
+          return lang === "en" ? "Offline Layout Engine" : "离线重构引擎";
+        }
+        if (eng === "page-image") {
+          return lang === "en" ? "Pixel-Exact Image Mode" : "零跑位高清图片模式";
+        }
+        return "";
+      };
 
       if (activeTab === "pdf-to-word") {
         if (files.length === 1) {
@@ -329,12 +349,15 @@ export default function PdfToolbox({
             files[0],
             startPage,
             endPage !== null ? endPage : undefined,
+            pdfToWordMode,
           );
           resultBlob = res.blob;
           resultFilename = res.filename;
+          usedEngine = res.engine;
         } else {
           const batchResults: Array<{ blob: Blob; filename: string; size: number }> = [];
           const failedFiles: Array<{ name: string; reason: string }> = [];
+          let batchEngine: string | undefined;
 
           for (let i = 0; i < files.length; i++) {
             const f = files[i];
@@ -344,7 +367,8 @@ export default function PdfToolbox({
                 : `正在转换 (${i + 1}/${files.length}): ${f.name}...`,
             );
             try {
-              const res = await convertPdfToWord(f);
+              const res = await convertPdfToWord(f, 0, undefined, pdfToWordMode);
+              if (!batchEngine && res.engine) batchEngine = res.engine;
               batchResults.push({
                 blob: res.blob,
                 filename: res.filename,
@@ -370,6 +394,7 @@ export default function PdfToolbox({
             batchFiles: batchResults,
           });
 
+          const engLabel = formatEngineBadge(batchEngine);
           if (failedFiles.length > 0) {
             setError(
               lang === "en"
@@ -379,8 +404,8 @@ export default function PdfToolbox({
           } else {
             setSuccessMsg(
               lang === "en"
-                ? `Successfully converted all ${batchResults.length} PDF documents to Word!`
-                : `批量转换完成！已成功将全部 ${batchResults.length} 份 PDF 转换为 Word 文档`,
+                ? `Successfully converted all ${batchResults.length} PDF documents to Word${engLabel ? ` (${engLabel})` : ""}!`
+                : `批量转换完成！已成功将全部 ${batchResults.length} 份 PDF 转换为 Word 文档${engLabel ? `（${engLabel}）` : ""}`,
             );
           }
           return;
@@ -502,10 +527,11 @@ export default function PdfToolbox({
         size: resultBlob.size,
       });
 
+      const singleEngineLabel = formatEngineBadge(usedEngine);
       setSuccessMsg(
         lang === "en"
-          ? `Finished! Generated ${resultFilename}, click below to download.`
-          : `处理完成！已生成 ${resultFilename}，请点击下方按钮下载保存`,
+          ? `Finished! Generated ${resultFilename}${singleEngineLabel ? ` (${singleEngineLabel})` : ""}, click below to download.`
+          : `处理完成！已生成 ${resultFilename}${singleEngineLabel ? `（${singleEngineLabel}）` : ""}，请点击下方按钮下载保存`,
       );
     } catch (err: any) {
       setError(err.message || t.common.errorOccurred);
@@ -1433,14 +1459,17 @@ export default function PdfToolbox({
                       min="1"
                       max={endPage || pdfToWordThumb?.numPages || 999}
                       value={startPage + 1}
-                      onChange={(e) =>
+                      onChange={(e) => {
                         setStartPage(
                           Math.max(
                             0,
                             (parseInt(e.target.value) || 1) - 1,
                           ),
-                        )
-                      }
+                        );
+                        setExecutionResult(null);
+                        setSuccessMsg(null);
+                        setError(null);
+                      }}
                       className="w-14 px-2 py-1 text-xs font-mono font-bold bg-white dark:bg-darkbg-card border border-coconut-300 dark:border-darkbg-border rounded-lg text-center"
                     />
                   </div>
@@ -1454,14 +1483,17 @@ export default function PdfToolbox({
                       min={startPage + 1}
                       max={pdfToWordThumb?.numPages || 999}
                       value={endPage !== null ? endPage : (pdfToWordThumb?.numPages || 1)}
-                      onChange={(e) =>
+                      onChange={(e) => {
                         setEndPage(
                           Math.max(
                             startPage + 1,
                             parseInt(e.target.value) || (startPage + 1),
                           ),
-                        )
-                      }
+                        );
+                        setExecutionResult(null);
+                        setSuccessMsg(null);
+                        setError(null);
+                      }}
                       className="w-14 px-2 py-1 text-xs font-mono font-bold bg-white dark:bg-darkbg-card border border-coconut-300 dark:border-darkbg-border rounded-lg text-center"
                     />
                   </div>
@@ -1618,7 +1650,12 @@ export default function PdfToolbox({
                 ].map((q) => (
                   <button
                     key={q.key}
-                    onClick={() => setConversionQuality(q.key)}
+                    onClick={() => {
+                      setConversionQuality(q.key);
+                      setExecutionResult(null);
+                      setSuccessMsg(null);
+                      setError(null);
+                    }}
                     className={`relative p-3 rounded-xl border-2 text-left transition-all cursor-pointer ${
                       conversionQuality === q.key
                         ? "border-accent-solid bg-accent-subtle shadow-sm"
@@ -1663,22 +1700,95 @@ export default function PdfToolbox({
           )}
 
           {activeTab === "pdf-to-word" && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-              <div className="p-2.5 rounded-xl bg-coconut-100/60 dark:bg-darkbg-subtle/60 border border-coconut-200/50 dark:border-darkbg-border/50 text-coconut-700 dark:text-darkbg-muted flex items-center gap-2 shadow-2xs">
-                <Zap className="w-4 h-4 text-amber-500 flex-shrink-0" />
-                <span className="font-medium truncate">{lang === "en" ? "Blazing Fast (<2s)" : "毫秒级高速引擎"}</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-coconut-100/60 dark:bg-darkbg-subtle/60 border border-coconut-200/50 dark:border-darkbg-border/50 text-coconut-700 dark:text-darkbg-muted flex items-center gap-2 shadow-2xs">
-                <TableIcon className="w-4 h-4 text-blue-500 flex-shrink-0" />
-                <span className="font-medium truncate">{lang === "en" ? "Real Word Tables" : "智能重构真实表格"}</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-coconut-100/60 dark:bg-darkbg-subtle/60 border border-coconut-200/50 dark:border-darkbg-border/50 text-coconut-700 dark:text-darkbg-muted flex items-center gap-2 shadow-2xs">
-                <AlignLeft className="w-4 h-4 text-emerald-500 flex-shrink-0" />
-                <span className="font-medium truncate">{lang === "en" ? "Flowing Paragraphs" : "自然流动段落"}</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-coconut-100/60 dark:bg-darkbg-subtle/60 border border-coconut-200/50 dark:border-darkbg-border/50 text-coconut-700 dark:text-darkbg-muted flex items-center gap-2 shadow-2xs">
-                <Type className="w-4 h-4 text-accent flex-shrink-0" />
-                <span className="font-medium truncate">{lang === "en" ? "Fonts & Headings" : "保留标题与粗斜体"}</span>
+            <div className="space-y-2.5">
+              <label className="text-xs font-bold text-coconut-700 dark:text-darkbg-text flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-accent" />
+                {lang === "en" ? "Conversion Engine Mode" : "转换引擎与保真模式"}
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {(
+                  [
+                    {
+                      key: "auto" as const,
+                      label: lang === "en" ? "Exact-Layout Fidelity" : "精确版面高保真（推荐）",
+                      badge: lang === "en" ? "Exact Fonts & Tabs" : "100% 字体 + 精确坐标",
+                      desc:
+                        lang === "en"
+                          ? "Restores exact PDF fonts, TOC tab stops, white-bg images & real tables"
+                          : "100% 还原原字体、目录制表位、矢量表格与白底原位图片，不挤行不发黑",
+                    },
+                    {
+                      key: "word-com" as const,
+                      label: lang === "en" ? "Word Native Reflow" : "Word 原生流式引擎",
+                      badge: lang === "en" ? "Microsoft Word COM" : "适合长段落再编辑",
+                      desc:
+                        lang === "en"
+                          ? "Uses local Microsoft Word PDF reflow for continuous paragraph editing"
+                          : "调用本机 Word 引擎流式重排正文，适合纯文章大段改写",
+                    },
+                    {
+                      key: "image" as const,
+                      label: lang === "en" ? "Zero-Shift Image Mode" : "零跑位高清图片版",
+                      badge: lang === "en" ? "2x HD Pages" : "100% 像素级一致",
+                      desc:
+                        lang === "en"
+                          ? "Best for stamped contracts, posters & scanned PDFs"
+                          : "适合带公章合同、复杂海报与扫描件，版面零偏移",
+                    },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.key}
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      setPdfToWordMode(m.key);
+                      setExecutionResult(null);
+                      setSuccessMsg(null);
+                      setError(null);
+                    }}
+                    className={`relative p-3 rounded-xl border-2 text-left transition-all ${
+                      loading ? "opacity-60 cursor-not-allowed" : "cursor-pointer"
+                    } ${
+                      pdfToWordMode === m.key
+                        ? "border-accent-solid bg-accent-subtle shadow-sm"
+                        : "border-coconut-200 dark:border-darkbg-border bg-coconut-50/50 dark:bg-darkbg-subtle hover:border-coconut-300 dark:hover:border-darkbg-border/80"
+                    }`}
+                  >
+                    <div
+                      className={`text-xs font-bold ${
+                        pdfToWordMode === m.key
+                          ? "text-accent-solid"
+                          : "text-coconut-900 dark:text-darkbg-text"
+                      }`}
+                    >
+                      {m.label}
+                    </div>
+                    <div className="text-[10px] font-mono text-coconut-500 dark:text-darkbg-muted mt-0.5">
+                      {m.badge}
+                    </div>
+                    <div className="text-[11px] text-coconut-500 dark:text-darkbg-muted mt-1 leading-snug">
+                      {m.desc}
+                    </div>
+                    {pdfToWordMode === m.key && (
+                      <div className="absolute top-2 right-2 w-4 h-4 rounded-full bg-accent-solid text-white flex items-center justify-center">
+                        <svg
+                          className="w-2.5 h-2.5"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={3}
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M5 13l4 4L19 7"
+                          />
+                        </svg>
+                      </div>
+                    )}
+                  </button>
+                ))}
               </div>
             </div>
           )}

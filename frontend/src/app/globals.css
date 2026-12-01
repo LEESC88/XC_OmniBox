@@ -406,5 +406,72 @@ body:not(.dark) {
   -webkit-overflow-scrolling: touch;
 }
 
+/* Antigravity 风格 Markdown 高保真代码高亮（明暗双主题无冲突） */
+.markdown-rich-preview .hljs-comment,
+.markdown-rich-preview .hljs-quote {
+  color: #78716c;
+  font-style: italic;
+}
+.markdown-rich-preview .hljs-keyword,
+.markdown-rich-preview .hljs-selector-tag,
+.markdown-rich-preview .hljs-subst {
+  color: #c2410c;
+  font-weight: 600;
+}
+.markdown-rich-preview .hljs-string,
+.markdown-rich-preview .hljs-doctag,
+.markdown-rich-preview .hljs-regexp {
+  color: #15803d;
+}
+.markdown-rich-preview .hljs-number,
+.markdown-rich-preview .hljs-literal,
+.markdown-rich-preview .hljs-variable,
+.markdown-rich-preview .hljs-template-variable {
+  color: #0369a1;
+}
+.markdown-rich-preview .hljs-title,
+.markdown-rich-preview .hljs-section,
+.markdown-rich-preview .hljs-type,
+.markdown-rich-preview .hljs-built_in {
+  color: #7e22ce;
+}
+.markdown-rich-preview .hljs-attr,
+.markdown-rich-preview .hljs-attribute,
+.markdown-rich-preview .hljs-property {
+  color: #b45309;
+}
+
+.dark .markdown-rich-preview .hljs-comment,
+.dark .markdown-rich-preview .hljs-quote {
+  color: #9ca3af;
+}
+.dark .markdown-rich-preview .hljs-keyword,
+.dark .markdown-rich-preview .hljs-selector-tag,
+.dark .markdown-rich-preview .hljs-subst {
+  color: #fb923c;
+}
+.dark .markdown-rich-preview .hljs-string,
+.dark .markdown-rich-preview .hljs-doctag,
+.dark .markdown-rich-preview .hljs-regexp {
+  color: #4ade80;
+}
+.dark .markdown-rich-preview .hljs-number,
+.dark .markdown-rich-preview .hljs-literal,
+.dark .markdown-rich-preview .hljs-variable,
+.dark .markdown-rich-preview .hljs-template-variable {
+  color: #38bdf8;
+}
+.dark .markdown-rich-preview .hljs-title,
+.dark .markdown-rich-preview .hljs-section,
+.dark .markdown-rich-preview .hljs-type,
+.dark .markdown-rich-preview .hljs-built_in {
+  color: #c084fc;
+}
+.dark .markdown-rich-preview .hljs-attr,
+.dark .markdown-rich-preview .hljs-attribute,
+.dark .markdown-rich-preview .hljs-property {
+  color: #fbbf24;
+}
+
 
 

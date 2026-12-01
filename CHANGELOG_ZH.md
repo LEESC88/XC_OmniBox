@@ -4,6 +4,24 @@
 
 英文版本请参阅 [English Changelog](CHANGELOG.md)。
 
+## 🌟 v1.7.6 高精度 Exact-Layout PDF 转 Word 引擎、高保真 Markdown 实时阅读预览与运行稳定性升级
+
+### 📄 PDF 转 Word 引擎深度重构
+- **三档转换模式与引擎路由**（`electron/services/pdfToWordEngine.js`）：新增 **精确版面高保真（默认推荐）**、**Word 原生流式引擎（COM）** 与 **零跑位 2x 高清图片版** 三档模式，并在 `PdfToolbox.tsx` 实时提示命中引擎。
+- **100% 字体还原与原生制表位对齐**：自动剥离 PDF 子集前缀与 PostScript 后缀，精准映射 `Trebuchet MS`、`Tahoma`、`Verdana`、`Times New Roman` 及中文字体；目录与多列文本采用 Word 原生 `<w:tabs>` 制表位对齐，彻底消除挤行与句句黑框。
+- **原生页眉页脚分离与可点击白底图片**：自动将多页重复页眉与底部页码分离至 Word 原生 `Header` / `Footer`；RGBA 透明图片强制白底合成并过滤空占位图，独立图片设为 `behindDoc="0"`，支持在 Word 中直接单击选中、拖拽与缩放。
+- **矢量表格与表单大框精准还原**：新增共线分段边框合并、无竖线表格垂直空白走廊列投影、基于感知亮度的灰底表头保护（杜绝镂空黑框误填成黑底）及表单外框下划线制表位。
+
+### ✨ Antigravity 风格高保真 Markdown 实时预览
+- **富文本阅读组件**（`MarkdownRichPreview.tsx` & `AiMarkdownToWordStudio.tsx`）：接入 `react-markdown` + GFM 表格与任务清单 + KaTeX 数学公式 + 安全 AST `==高亮文本==` + GitHub 彩色提示卡片（`NOTE`/`TIP`/`IMPORTANT`/`WARNING`/`CAUTION`）+ 明暗双主题代码高亮与一键复制按钮。
+- **三态视图切换**：新增 **「仅编辑 / 分屏预览 / 纯阅读」** 与 **「MD 高保真阅读｜Word A4 版式」** 自由切换，完整保留原有 Word `.docx` 导出流程。
+
+### 🛠️ 开发启动与按钮交互稳定性修复
+- **杜绝 `.next` 缓存冲突导致死按钮**：`scripts/start-dev.js` 启动开发模式前自动清理残留生产构建缓存并等待 `http-get://127.0.0.1:<port>/` 返回 200 后再拉起 Electron；`electron/main.js` 补充 `did-fail-load` 自动重试。
+- **修复模式切换状态竞态**：优化 `PdfToolbox.tsx` 切换模式与修改页码时的结果重置逻辑，避免旧结果卡片遮挡转换按钮。
+
+---
+
 ## 🌟 v1.7.5 全站 UI/UX 视觉体验重构、安全二次确认与多引擎底层稳定性修复
 
 ### 🎨 界面交互与视觉质感全面升级

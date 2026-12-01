@@ -21,7 +21,11 @@ import {
   Briefcase,
   ChevronDown,
   ChevronUp,
+  Columns2,
+  PenLine,
+  FileCode2,
 } from "lucide-react";
+import MarkdownRichPreview from "./MarkdownRichPreview";
 import {
   inspectMarkdown,
   convertMarkdownToWord,
@@ -51,6 +55,9 @@ const SAMPLE_ZH_MARKDOWN = `好的，为您起草一份关于2026年度全集团
 
 > [!IMPORTANT]
 > 各单位需在 2026 年第二季度前完成办公规范对齐，确保所有外发材料符合标准版式要求。
+
+> [!TIP]
+> 支持分屏切换为 **MD 高保真阅读模式**，实时检查数学公式、表格与代码高亮后再导出 Word。
 
 ### （一） 核心建设指标对照表
 
@@ -121,6 +128,9 @@ By deploying a native \`OpenXML (ECMA-376)\` compilation engine and dual-script 
 
 > [!IMPORTANT]
 > All teams must align outbound client deliverables with these formatting standards by Q2 2026.
+
+> [!TIP]
+> Switch between **Rich MD Reading** and **Word A4 Preview** in real time before exporting \`.docx\`.
 
 ### 1.1 Performance Benchmark Matrix
 
@@ -203,6 +213,8 @@ export default function AiMarkdownToWordStudio({
   const [headerText, setHeaderText] = useState<string>("");
   const [cleanAiArtifacts, setCleanAiArtifacts] = useState<boolean>(true);
   const [showSettings, setShowSettings] = useState<boolean>(false);
+  const [layoutMode, setLayoutMode] = useState<"split" | "edit" | "read">("split");
+  const [previewEngine, setPreviewEngine] = useState<"rich-md" | "word-a4">("rich-md");
 
   const [inspectResult, setInspectResult] = useState<MarkdownInspectResult | null>(null);
   const [inspecting, setInspecting] = useState<boolean>(false);
@@ -665,19 +677,71 @@ export default function AiMarkdownToWordStudio({
         )}
       </div>
 
-      {/* 2. 宽绰左右双栏工作台：左侧输入/粘贴，右侧仿真 Word A4 纸张排版 */}
+      {/* 2. 视图切换与宽绰工作台：支持 仅编辑 / 分屏预览 / 纯阅读 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center p-1 rounded-2xl bg-coconut-100/80 dark:bg-darkbg-card border border-coconut-200/80 dark:border-darkbg-border shadow-2xs">
+          {(
+            [
+              {
+                key: "edit" as const,
+                icon: PenLine,
+                label: lang === "en" ? "Edit Only" : "仅编辑",
+              },
+              {
+                key: "split" as const,
+                icon: Columns2,
+                label: lang === "en" ? "Split Preview" : "分屏预览",
+              },
+              {
+                key: "read" as const,
+                icon: BookOpen,
+                label: lang === "en" ? "Reading View" : "纯阅读",
+              },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = layoutMode === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                data-layout-mode={item.key}
+                onClick={() => setLayoutMode(item.key)}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                  active
+                    ? "bg-white dark:bg-darkbg-subtle text-accent-solid shadow-xs"
+                    : "text-coconut-600 dark:text-darkbg-muted hover:text-coconut-900 dark:hover:text-darkbg-text"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <span className="text-xs text-coconut-500 dark:text-darkbg-muted">
+          {lang === "en"
+            ? "Supports GFM tables, KaTeX math formulas, syntax highlighting & GitHub Alerts"
+            : "支持 GFM 表格、KaTeX 数学公式、代码高亮一键复制与 GitHub 提示卡片"}
+        </span>
+      </div>
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
         {/* 左栏：输入与编辑区 */}
-        <div
-          className="lg:col-span-6 flex flex-col rounded-3xl bg-white dark:bg-darkbg-card border border-coconut-200/80 dark:border-darkbg-border shadow-xs overflow-hidden"
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-              handleFileSelect(e.dataTransfer.files[0]);
-            }
-          }}
-        >
+        {layoutMode !== "read" && (
+          <div
+            className={`${
+              layoutMode === "edit" ? "lg:col-span-12" : "lg:col-span-6"
+            } flex flex-col rounded-3xl bg-white dark:bg-darkbg-card border border-coconut-200/80 dark:border-darkbg-border shadow-xs overflow-hidden`}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                handleFileSelect(e.dataTransfer.files[0]);
+              }
+            }}
+          >
           {/* 工具条（更舒适的间距与触控体验） */}
           <div className="px-5 py-3.5 bg-coconut-50/70 dark:bg-darkbg-subtle border-b border-coconut-200/70 dark:border-darkbg-border flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
@@ -801,36 +865,118 @@ export default function AiMarkdownToWordStudio({
               </span>
             )}
           </div>
-        </div>
 
-        {/* 右栏：仿真 Word A4 纸张排版实时预览 */}
-        <div className="lg:col-span-6 flex flex-col rounded-3xl bg-slate-100/90 dark:bg-darkbg-subtle border border-coconut-200/80 dark:border-darkbg-border shadow-xs overflow-hidden">
-          <div className="px-5 py-3.5 bg-white dark:bg-darkbg-card border-b border-coconut-200/70 dark:border-darkbg-border flex items-center justify-between">
+          {layoutMode === "edit" && (
+            <div className="p-5 sm:p-6 bg-white dark:bg-darkbg-card border-t border-coconut-200/80 dark:border-darkbg-border flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="text-xs sm:text-sm text-coconut-600 dark:text-darkbg-muted">
+                {error ? (
+                  <span className="text-red-600 font-semibold">{error}</span>
+                ) : lastExported ? (
+                  <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-semibold">
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      {lang === "en" ? "Exported:" : "已生成标准 Word:"} {lastExported.filename}
+                    </span>
+                  </span>
+                ) : (
+                  <span>
+                    {lang === "en"
+                      ? "100% offline Node.js OpenXML engine · Zero formatting collapse"
+                      : "纯本地 Node.js 原生编译 OpenXML (.docx) · 双击必开绝不崩版"}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleConvertAndDownload}
+                disabled={!content.trim() || converting}
+                className="w-full sm:w-auto px-7 py-3 rounded-2xl text-xs sm:text-sm font-bold btn-3d-sunset text-white disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2.5 transition-all cursor-pointer"
+              >
+                {converting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>{lang === "en" ? "Compiling DOCX..." : "正在编译标准 Word..."}</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-4 h-4" />
+                    <span>
+                      {lang === "en"
+                        ? "Export Standard Word (.docx)"
+                        : "一键生成带样式标准 Word (.docx)"}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+        </div>
+        )}
+
+        {/* 右栏：MD 高保真阅读 / 仿真 Word A4 纸张实时预览 */}
+        {layoutMode !== "edit" && (
+        <div
+          className={`${
+            layoutMode === "read" ? "lg:col-span-12" : "lg:col-span-6"
+          } flex flex-col rounded-3xl ${
+            previewEngine === "rich-md"
+              ? "bg-white dark:bg-darkbg-card"
+              : "bg-slate-100/90 dark:bg-darkbg-subtle"
+          } border border-coconut-200/80 dark:border-darkbg-border shadow-xs overflow-hidden`}
+        >
+          <div className="px-5 py-3.5 bg-white dark:bg-darkbg-card border-b border-coconut-200/70 dark:border-darkbg-border flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5">
-              <Eye className="w-4 h-4 text-red-600 dark:text-red-400" />
+              <Eye className="w-4 h-4 text-accent" />
               <span className="text-xs sm:text-sm font-bold text-coconut-900 dark:text-darkbg-text">
-                {lang === "en"
-                  ? "Live Simulated Word A4 Page Preview"
-                  : "仿真 Word A4 纸张版式实时预览"}
+                {previewEngine === "rich-md"
+                  ? lang === "en"
+                    ? "Rich Markdown Preview"
+                    : "MD 高保真实时预览"
+                  : lang === "en"
+                    ? "Live Simulated Word A4 Page Preview"
+                    : "仿真 Word A4 纸张版式实时预览"}
               </span>
             </div>
-            <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-coconut-100 dark:bg-darkbg-subtle text-coconut-700 dark:text-darkbg-muted">
-              {template === "gov-redhead"
-                ? lang === "en"
-                  ? "GB/T 9704 Red-Header"
-                  : "GB/T 9704 公文"
-                : template === "business-report"
-                  ? lang === "en"
-                    ? "Business Report"
-                    : "现代商务研报"
-                  : lang === "en"
-                    ? "Academic Three-Line Table"
-                    : "学术三线表"}
-            </span>
+
+            <div className="inline-flex items-center p-0.5 rounded-xl bg-coconut-100/80 dark:bg-darkbg-subtle border border-coconut-200/70 dark:border-darkbg-border">
+              <button
+                type="button"
+                data-preview-engine="rich-md"
+                onClick={() => setPreviewEngine("rich-md")}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-all cursor-pointer ${
+                  previewEngine === "rich-md"
+                    ? "bg-white dark:bg-darkbg-card text-accent-solid shadow-2xs"
+                    : "text-coconut-600 dark:text-darkbg-muted hover:text-coconut-900 dark:hover:text-darkbg-text"
+                }`}
+              >
+                <FileCode2 className="w-3 h-3" />
+                <span>{lang === "en" ? "Rich MD" : "MD 高保真阅读"}</span>
+              </button>
+              <button
+                type="button"
+                data-preview-engine="word-a4"
+                onClick={() => setPreviewEngine("word-a4")}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 transition-all cursor-pointer ${
+                  previewEngine === "word-a4"
+                    ? "bg-white dark:bg-darkbg-card text-accent-solid shadow-2xs"
+                    : "text-coconut-600 dark:text-darkbg-muted hover:text-coconut-900 dark:hover:text-darkbg-text"
+                }`}
+              >
+                <FileText className="w-3 h-3" />
+                <span>{lang === "en" ? "Word A4" : "Word A4 版式"}</span>
+              </button>
+            </div>
           </div>
 
-          {/* 仿真 A4 纸张（宽敞自然的阅读画布） */}
-          <div className="flex-1 p-5 sm:p-7 overflow-y-auto max-h-[550px] flex justify-center">
+          {previewEngine === "rich-md" ? (
+            <div className="flex-1 p-6 sm:p-8 overflow-y-auto max-h-[620px]">
+              <div className={layoutMode === "read" ? "max-w-4xl mx-auto" : "w-full"}>
+                <MarkdownRichPreview content={content} lang={lang} />
+              </div>
+            </div>
+          ) : (
+            /* 仿真 A4 纸张（宽敞自然的阅读画布） */
+            <div className="flex-1 p-5 sm:p-7 overflow-y-auto max-h-[550px] flex justify-center">
             <div className="w-full max-w-[560px] bg-white text-slate-900 rounded-2xl shadow-xl ring-1 ring-slate-900/5 p-7 sm:p-9 space-y-4 text-xs leading-relaxed">
               {/* 页眉预览 */}
               {headerText && (
@@ -1116,6 +1262,7 @@ export default function AiMarkdownToWordStudio({
               )}
             </div>
           </div>
+          )}
 
           {/* 底部一键生成与下载动作栏（更开阔与醒目） */}
           <div className="p-5 sm:p-6 bg-white dark:bg-darkbg-card border-t border-coconut-200/80 dark:border-darkbg-border flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -1162,6 +1309,7 @@ export default function AiMarkdownToWordStudio({
             </button>
           </div>
         </div>
+        )}
       </div>
     </div>
   );

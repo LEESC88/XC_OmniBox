@@ -60,24 +60,35 @@ export async function checkHealth(): Promise<HealthStatus> {
   };
 }
 
+export type PdfToWordMode = "auto" | "word-com" | "image";
+
 export async function convertPdfToWord(
   file: File,
   startPage: number = 0,
-  endPage?: number
-): Promise<{ blob: Blob; filename: string }> {
+  endPage?: number,
+  mode: PdfToWordMode = "auto"
+): Promise<{ blob: Blob; filename: string; engine?: string }> {
   const fileBuffer = await file.arrayBuffer();
-  const res = await invokeNative<{ buffer: ArrayBuffer | Uint8Array; filename: string }>("document:pdf-to-word", {
-    fileBuffer,
-    fileName: file.name,
-    startPage,
-    endPage,
-  });
+  const res = await invokeNative<{ buffer: ArrayBuffer | Uint8Array; filename: string; engine?: string }>(
+    "document:pdf-to-word",
+    {
+      fileBuffer,
+      fileName: file.name,
+      startPage,
+      endPage,
+      mode,
+    }
+  );
 
   const blob = toBlob(
     res.buffer,
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   );
-  return { blob, filename: res.filename || `${file.name.replace(/\.[^/.]+$/, "")}.docx` };
+  return {
+    blob,
+    filename: res.filename || `${file.name.replace(/\.[^/.]+$/, "")}.docx`,
+    engine: res.engine,
+  };
 }
 
 export async function convertWordToPdf(

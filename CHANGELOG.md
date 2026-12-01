@@ -4,6 +4,24 @@ All notable updates and releases for **XC_OmniBox** will be documented in this f
 
 For the Chinese version, see [中文更新日志](CHANGELOG_ZH.md).
 
+## 🌟 v1.7.6 Exact-Layout PDF-to-Word Engine, Rich Markdown Live Preview & Dev Stability Fixes
+
+### 📄 High-Fidelity PDF-to-Word Engine Overhaul
+- **Three-Tier Conversion Architecture** (`electron/services/pdfToWordEngine.js`): Added selectable **Exact-Layout Fidelity (Default)**, **Word Native Reflow (COM)**, and **Zero-Shift 2x HD Image** modes with live engine badges in `PdfToolbox.tsx`.
+- **100% Exact Font & Tab-Stop Restoration**: Strips PDF subset prefixes (`^[A-Z]{6}+`) and PostScript suffixes to accurately map `Trebuchet MS`, `Tahoma`, `Verdana`, `Times New Roman`, and CJK fonts; uses native Word `<w:tabs>` for TOCs and multi-column text so lines never collapse or get boxed.
+- **Native Word Headers/Footers & Clickable Images**: Automatically separates repeated headers and page-number footers into native Word `Header` / `Footer` sections, flattens RGBA transparency onto white backgrounds (eliminating black blocks), and sets standalone images to `behindDoc="0"` so they remain directly clickable and draggable.
+- **Vector Table & Form Box Precision**: Added collinear border merging, vertical-gutter column projection for borderless tables, luminance-guarded shading (preventing hollow black box fills), and single-frame form box detection with underscore tab leaders.
+
+### ✨ Antigravity-Style Rich Markdown Live Preview
+- **Rich Markdown Reader** (`MarkdownRichPreview.tsx` & `AiMarkdownToWordStudio.tsx`): Added live `react-markdown` preview supporting GFM tables & checklists, KaTeX math formulas (`$...$` / `$$...$$`), `==highlight==` marks, GitHub Alerts (`NOTE`/`TIP`/`IMPORTANT`/`WARNING`/`CAUTION`), and syntax-highlighted code blocks with 1-click Copy.
+- **Three-Way Workspace Layout**: Added **Edit Only / Split Preview / Reading View** switcher plus **Rich MD | Word A4** preview toggle while keeping native `.docx` export intact.
+
+### 🛠️ Dev Launcher & UI Reliability
+- **Stale `.next` Cache Guard**: `scripts/start-dev.js` now clears conflicting production `.next` artifacts before starting `next dev` and waits for `http-get://127.0.0.1:<port>/` readiness; `electron/main.js` adds `did-fail-load` dev auto-retry.
+- **Button State Hygiene**: Fixed `PdfToolbox.tsx` mode/page-range state resets so switching conversion modes immediately re-enables conversion without stale result locks.
+
+---
+
 ## 🌟 v1.7.5 Comprehensive UI/UX Overhaul, Safety Confirmations & Multi-Engine Reliability Fixes
 
 ### 🎨 UI/UX & Visual Craft Overhaul

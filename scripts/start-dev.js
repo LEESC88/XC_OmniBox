@@ -1,3 +1,4 @@
+const fs = require('fs');
 const net = require('net');
 const { execSync, spawn } = require('child_process');
 const path = require('path');
@@ -61,6 +62,16 @@ async function findAvailablePort(startPort) {
 }
 
 (async () => {
+  // 清理残留或生产构建污染的 .next 目录，避免 next build 与 next dev 缓存混用导致前端 chunk 404 / React 按钮失活
+  const nextDir = path.join(ROOT_DIR, 'frontend', '.next');
+  const prodBuildId = path.join(nextDir, 'BUILD_ID');
+  if (fs.existsSync(prodBuildId) || (fs.existsSync(nextDir) && !fs.existsSync(path.join(nextDir, 'static')))) {
+    try {
+      fs.rmSync(nextDir, { recursive: true, force: true });
+      console.log('[DevLauncher] Cleared stale/production .next cache before starting Next.js dev server.');
+    } catch (_) {}
+  }
+
   const port = await findAvailablePort(BASE_PORT);
   if (port !== BASE_PORT) {
     console.log(
@@ -85,7 +96,8 @@ async function findAvailablePort(startPort) {
     });
     child.on('exit', (code) => process.exit(code ?? 0));
   } else {
-    const cmd = `npx concurrently -k "npm --prefix frontend run dev -- -p ${port}" "npx wait-on tcp:${port} && npx electron ."`;
+    // 必须等待 http-get 返回 200（首屏编译就绪）后再拉起 Electron，杜绝半截未 Hydration 页面
+    const cmd = `npx concurrently -k "npm --prefix frontend run dev -- -p ${port}" "npx wait-on http-get://127.0.0.1:${port}/ && npx electron ."`;
     const child = spawn(cmd, {
       cwd: ROOT_DIR,
       env,

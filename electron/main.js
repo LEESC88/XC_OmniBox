@@ -232,6 +232,23 @@ function createWindow() {
 
   const devPort = process.env.XC_DEV_PORT || '3000';
   if (isDev) {
+    let devRetryCount = 0;
+    mainWindow.webContents.on('did-fail-load', (_event, errorCode, _errorDesc, validatedURL) => {
+      if (
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        devRetryCount < 10 &&
+        errorCode !== -3 &&
+        validatedURL.startsWith(`http://localhost:${devPort}`)
+      ) {
+        devRetryCount++;
+        setTimeout(() => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.loadURL(`http://localhost:${devPort}`);
+          }
+        }, 1000);
+      }
+    });
     mainWindow.loadURL(`http://localhost:${devPort}`);
   } else {
     mainWindow.loadURL('app://localhost/index.html');
