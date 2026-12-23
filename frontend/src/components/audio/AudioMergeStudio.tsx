@@ -173,7 +173,7 @@ export default function AudioMergeStudio({
 
     try {
       const buffers = mergeTracks.map((t) => t.buffer!).filter(Boolean);
-      const merged = concatAudioBuffers(buffers);
+      const merged = await concatAudioBuffers(buffers);
       const { blob, ext } = await exportAudioBuffer(merged, mergeFormat, mergeKbps);
       const outputFilename = `XC_Merged_Audio_${Date.now()}.${ext}`;
       setMergeResult({

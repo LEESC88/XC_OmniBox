@@ -1,7 +1,6 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { shell, app } = require('electron');
 
 class UtilityService {
   /**
@@ -58,6 +57,9 @@ class UtilityService {
 
     for (const task of tasks) {
       try {
+        if (!path.isAbsolute(task.sourcePath) || !path.isAbsolute(task.targetPath)) {
+          throw new Error('文件移动需要绝对路径');
+        }
         const sourceResolved = path.resolve(task.sourcePath);
         const targetResolved = path.resolve(task.targetPath);
 
@@ -91,7 +93,7 @@ class UtilityService {
           fs.renameSync(task.sourcePath, finalTarget);
         } catch (renameErr) {
           if (renameErr && renameErr.code === 'EXDEV') {
-            fs.copyFileSync(task.sourcePath, finalTarget);
+            fs.copyFileSync(task.sourcePath, finalTarget, fs.constants.COPYFILE_EXCL);
             fs.unlinkSync(task.sourcePath);
           } else {
             throw renameErr;
@@ -123,7 +125,7 @@ class UtilityService {
     for (const p of paths) {
       try {
         if (fs.existsSync(p)) {
-          await shell.trashItem(p);
+          await require('electron').shell.trashItem(p);
           trashedCount++;
         }
       } catch (err) {
@@ -166,7 +168,7 @@ class UtilityService {
     let outDir = targetFolder || defaultPath;
     if (!outDir) {
       try {
-        outDir = app.getPath('downloads');
+        outDir = require('electron').app.getPath('downloads');
       } catch (_) {
         outDir = process.cwd();
       }
@@ -180,12 +182,17 @@ class UtilityService {
       let filePath = path.join(outDir, sanitizedName);
       let count = 1;
       const parsed = path.parse(sanitizedName);
-      while (fs.existsSync(filePath)) {
-        filePath = path.join(outDir, `${parsed.name}_(${count})${parsed.ext}`);
-        count++;
-      }
       const buffer = Buffer.isBuffer(f.buffer) ? f.buffer : Buffer.from(f.buffer);
-      await fs.promises.writeFile(filePath, buffer);
+      // Reserve the destination atomically, even if another process exports there.
+      for (;;) {
+        try {
+          await fs.promises.writeFile(filePath, buffer, { flag: 'wx' });
+          break;
+        } catch (err) {
+          if (err.code !== 'EEXIST') throw err;
+          filePath = path.join(outDir, `${parsed.name}_(${count++})${parsed.ext}`);
+        }
+      }
       savedPaths.push(filePath);
     }
     return { success: true, folder: outDir, count: savedPaths.length };
@@ -331,7 +338,7 @@ class UtilityService {
 
       if (options?.onlyTopLevel && file.relPath) {
         const segments = String(file.relPath).replace(/\\/g, '/').split('/').filter(Boolean);
-        if (segments.length > 1) {
+        if (segments.length > (file.fromPicker ? 2 : 1)) {
           continue;
         }
       }
@@ -393,7 +400,7 @@ class UtilityService {
 
         for (const item of plan) {
           const srcPath = item.sourcePath;
-          if (srcPath && fs.existsSync(srcPath)) {
+          if (srcPath && path.isAbsolute(srcPath) && fs.existsSync(srcPath)) {
             archive.file(srcPath, { name: item.targetRelativePath });
           } else if (item.buffer) {
             archive.append(Buffer.isBuffer(item.buffer) ? item.buffer : Buffer.from(item.buffer), { name: item.targetRelativePath });

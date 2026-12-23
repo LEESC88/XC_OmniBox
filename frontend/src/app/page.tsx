@@ -1,5 +1,6 @@
 "use client";
 
+import TaskStatus from "../components/TaskStatus";
 import React, { useState, useEffect, useRef, useMemo, useTransition } from "react";
 import {
   Edit3,
@@ -441,7 +442,7 @@ const TOOLS_REGISTRY: {
 
 export default function Home() {
   const { lang, setLang, t } = useI18n();
-  const [, startTransition] = useTransition();
+  const [switchingTool, startTransition] = useTransition();
   const toolsRegistry = useMemo(
     () => getLocalizedTools(TOOLS_REGISTRY, lang),
     [lang],
@@ -544,7 +545,29 @@ export default function Home() {
   }, []);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [collapsedPreference, setSidebarCollapsed] = useState(false);
+  const sidebarCollapsed = collapsedPreference && !mobileMenuOpen;
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const workspace = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 1280px)");
+    const sync = () => { if (wide.matches) setMobileMenuOpen(false); };
+    wide.addEventListener("change", sync);
+    return () => wide.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    if (!mobileMenuOpen || !workspace.current) return;
+    const content = workspace.current;
+    const trigger = menuButton.current;
+    content.inert = true;
+    searchInputRef.current?.focus();
+    return () => {
+      content.inert = false;
+      trigger?.focus({ preventScroll: true });
+    };
+  }, [mobileMenuOpen]);
 
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [isDark, setIsDark] = useState<boolean>(false);
@@ -552,7 +575,7 @@ export default function Home() {
   // 客户端自动更新弹窗状态与版本感知
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [hasUpdate, setHasUpdate] = useState(false);
-  const [appVersion, setAppVersion] = useState<string>("1.7.6");
+  const [appVersion, setAppVersion] = useState<string>("1.8.0");
 
   // 快捷键指南弹窗状态与全局提示
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
@@ -591,10 +614,6 @@ export default function Home() {
           target.isContentEditable);
 
       if (e.key === "Escape") {
-        if (searchQuery) {
-          setSearchQuery("");
-          return;
-        }
         if (shortcutsModalOpen) {
           setShortcutsModalOpen(false);
           e.preventDefault();
@@ -610,12 +629,15 @@ export default function Home() {
           e.preventDefault();
           return;
         }
+        if (searchQuery) setSearchQuery("");
+        else if (mobileMenuOpen) setMobileMenuOpen(false);
       }
 
       if (isCtrlOrCmd) {
         if (e.key.toLowerCase() === "k") {
           e.preventDefault();
-          if (sidebarCollapsed) setSidebarCollapsed(false);
+          if (!window.matchMedia("(min-width: 1280px)").matches) setMobileMenuOpen(true);
+          else if (sidebarCollapsed) setSidebarCollapsed(false);
           setTimeout(() => searchInputRef.current?.focus(), 50);
           return;
         }
@@ -655,10 +677,16 @@ export default function Home() {
           return;
         }
 
+        if ((mobileMenuOpen || settingsModalOpen || shortcutsModalOpen || updateModalOpen) &&
+            (e.key === "Enter" || e.key.toLowerCase() === "s")) {
+          e.preventDefault();
+          return;
+        }
+
         if (e.key === "Enter") {
           e.preventDefault();
           const primaryBtn = document.querySelector<HTMLButtonElement>(
-            '[data-primary-action="true"]'
+            'main .keep-alive-active [data-primary-action="true"]'
           );
           if (primaryBtn && !primaryBtn.disabled) {
             primaryBtn.click();
@@ -672,7 +700,7 @@ export default function Home() {
         if (e.key.toLowerCase() === "s") {
           e.preventDefault();
           const downloadBtn = document.querySelector<HTMLButtonElement>(
-            '[data-download-result="true"]'
+            'main .keep-alive-active [data-download-result="true"]'
           );
           if (downloadBtn && !downloadBtn.disabled) {
             downloadBtn.click();
@@ -696,7 +724,7 @@ export default function Home() {
 
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, [shortcutsModalOpen, settingsModalOpen, updateModalOpen, sidebarCollapsed, searchQuery, lang]);
+  }, [shortcutsModalOpen, settingsModalOpen, updateModalOpen, mobileMenuOpen, sidebarCollapsed, searchQuery, lang]);
 
   // 全局智能剪贴板粘贴监听 (Ctrl+V 粘贴图片/文本至当前工具)
   useEffect(() => {
@@ -863,13 +891,13 @@ export default function Home() {
     const fetchHealth = async () => {
       try {
         const data = await checkHealth();
-        setHealth(data);
+        setHealth(prev => JSON.stringify(prev) === JSON.stringify(data) ? prev : data);
       } catch (e) {
         setHealth(null);
       }
     };
     fetchHealth();
-    const interval = setInterval(fetchHealth, 12000);
+    const interval = setInterval(fetchHealth, 300000);
     return () => clearInterval(interval);
   }, []);
 
@@ -935,17 +963,19 @@ export default function Home() {
       {mobileMenuOpen && (
         <div
           onClick={() => setMobileMenuOpen(false)}
-          className="fixed inset-0 bg-black/35 backdrop-blur-xs z-40 lg:hidden animate-fade-in"
+          className="fixed inset-0 bg-black/35 backdrop-blur-xs z-40 xl:hidden animate-fade-in"
         />
       )}
 
       {/* ===================== 左侧极简现代侧边栏 ===================== */}
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-50 flex flex-col bg-[var(--color-sidebar-bg)] border-r border-[var(--color-border)] transition-[width,transform] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        id="tool-navigation"
+        aria-label={lang === "en" ? "Tools" : "工具导航"}
+        className={`fixed xl:static inset-y-0 left-0 z-50 flex flex-col bg-[var(--color-sidebar-bg)] border-r border-[var(--color-border)] transition-[width,transform] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           mobileMenuOpen
             ? "translate-x-0 w-72 max-w-[85vw]"
-            : "-translate-x-full lg:translate-x-0"
-        } ${sidebarCollapsed ? "lg:w-[72px]" : "lg:w-64"}`}
+            : "invisible -translate-x-full xl:visible xl:translate-x-0"
+        } ${sidebarCollapsed ? "xl:w-[72px]" : "xl:w-64"}`}
       >
         {/* 顶部品牌与治愈系猫肉球区域 */}
         <div
@@ -973,7 +1003,8 @@ export default function Home() {
             <>
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
-                  onClick={() => setSidebarCollapsed(true)}
+                  onClick={() => mobileMenuOpen ? setMobileMenuOpen(false) : setSidebarCollapsed(true)}
+                  aria-label={mobileMenuOpen ? (lang === "en" ? "Close navigation" : "关闭导航") : undefined}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     cycleCatPaw();
@@ -1014,7 +1045,8 @@ export default function Home() {
               {/* 移动端关闭按钮 */}
               <button
                 onClick={() => setMobileMenuOpen(false)}
-                className="lg:hidden p-1.5 rounded-xl text-coconut-500 hover:text-coconut-800 dark:text-darkbg-muted hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                aria-label={lang === "en" ? "Close navigation" : "关闭导航"}
+                className="xl:hidden p-1.5 rounded-xl text-coconut-500 hover:text-coconut-800 dark:text-darkbg-muted hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1029,6 +1061,7 @@ export default function Home() {
               <Search className="w-3.5 h-3.5 text-coconut-400 dark:text-darkbg-muted absolute left-3 pointer-events-none" />
               <input
                 ref={searchInputRef}
+                aria-label={lang === "en" ? "Find a tool" : "搜索工具"}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
@@ -1145,6 +1178,7 @@ export default function Home() {
               return (
                 <div key={group.module} className="space-y-0.5">
                   <button
+                    aria-expanded={isGroupExpanded}
                     onClick={() => {
                       if (isGroupExpanded && isGroupActive) {
                         setExpandedModule(null);
@@ -1206,6 +1240,8 @@ export default function Home() {
                         return (
                           <button
                             key={tool.id}
+                            tabIndex={isGroupExpanded ? 0 : -1}
+                            aria-current={isCur ? "page" : undefined}
                             onClick={() => handleSelectTool(tool)}
                             className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs transition-all cursor-pointer ${
                               isCur
@@ -1313,14 +1349,17 @@ export default function Home() {
       </aside>
 
       {/* ===================== 右侧清爽主工作台 ===================== */}
-      <div className="flex-1 h-full flex flex-col overflow-hidden min-w-0 relative">
+      <div ref={workspace} className="flex-1 h-full flex flex-col overflow-hidden min-w-0 relative">
         {/* 顶部一体化工作台栏：左侧当前工具标题与简介 + 右侧分段式模块切换 */}
-        <header className="h-16 border-b border-[var(--color-border)] bg-[var(--color-sidebar-bg)] px-4 sm:px-6 flex items-center justify-between flex-shrink-0 gap-4 z-10">
+        <header className="relative h-16 border-b border-[var(--color-border)] bg-[var(--color-sidebar-bg)] px-4 sm:px-6 flex items-center justify-between flex-shrink-0 gap-4 z-10">
           {/* 左侧：移动端菜单按钮 + 当前激活工具标题与一句话说明 */}
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
+              ref={menuButton}
+              aria-controls="tool-navigation"
+              aria-expanded={mobileMenuOpen}
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 rounded-xl text-coconut-600 dark:text-darkbg-muted hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors"
+              className="xl:hidden p-2 rounded-xl text-coconut-600 dark:text-darkbg-muted hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors"
               aria-label={lang === "en" ? "Open navigation" : "打开侧边导航"}
             >
               <Menu className="w-5 h-5" />
@@ -1358,7 +1397,7 @@ export default function Home() {
 
           {/* 侧边栏折叠时显示紧凑型 6 模块顶栏切换器，兼顾宽敞画布与 1-click 跨模块直达 */}
           {sidebarCollapsed && (
-            <div className="hidden lg:flex items-center gap-1 p-1 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] border border-[var(--color-border)] flex-shrink-0">
+            <div className="hidden xl:flex items-center gap-1 p-1 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] border border-[var(--color-border)] flex-shrink-0">
               {toolsRegistry.map((group) => {
                 const Icon = group.icon;
                 const isActive = activeModule === group.module;
@@ -1407,14 +1446,16 @@ export default function Home() {
               })}
             </div>
           )}
+          {switchingTool && <span aria-hidden className="tool-switch-progress" />}
         </header>
 
         {/* 主工作区滚动容器：去除冗余横幅卡片，直接呈现核心工具画布 */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:px-8 lg:py-6 custom-main-scrollbar space-y-5 overscroll-contain">
+        <main aria-busy={switchingTool} className="tool-workspace flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 xl:px-8 xl:py-6 custom-main-scrollbar overscroll-contain">
           {/* PDF 工具 (Keep-Alive content-visibility 加速) */}
           {(visitedModules.has("pdf") || activeModule === "pdf") && (
             <div className={activeModule === "pdf" ? "keep-alive-active animate-fade-in" : "keep-alive-inactive"}>
               <PdfToolbox
+                health={health}
                 currentTab={activePdfTab}
                 onTabChange={setActivePdfTab}
                 incomingFiles={incomingPdfFiles}
@@ -1510,9 +1551,11 @@ export default function Home() {
         lang={lang}
       />
 
+      <TaskStatus lang={lang} />
+
       {/* 全局轻提示 Toast */}
       {toastMsg && (
-        <div className="fixed bottom-5 right-5 z-50 px-3.5 py-2 rounded-xl bg-coconut-950/90 dark:bg-[#26221F]/95 backdrop-blur-md text-white text-xs font-medium shadow-lg border border-white/10 flex items-center gap-2 animate-fade-in pointer-events-none">
+        <div role="status" className="fixed bottom-5 right-5 max-w-[90vw] break-words z-50 px-3.5 py-2 rounded-xl bg-coconut-950/90 dark:bg-[#26221F]/95 backdrop-blur-md text-white text-xs font-medium shadow-lg border border-white/10 flex items-center gap-2 animate-fade-in pointer-events-none">
           <span>{toastMsg.message}</span>
         </div>
       )}

@@ -475,3 +475,49 @@ body:not(.dark) {
 
 
 
+
+/* Shared keyboard feedback and native controls in the current desktop theme. */
+:root { color-scheme: light; }
+:root.dark { color-scheme: dark; }
+
+:where(button, a, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-accent) !important;
+  outline-offset: 2px;
+}
+
+#tool-navigation button[aria-current="page"] {
+  color: color-mix(in srgb, var(--color-accent) 65%, var(--color-text-main)) !important;
+  box-shadow: inset 3px 0 var(--color-accent);
+}
+
+.tool-workspace {
+  scrollbar-gutter: stable;
+  scroll-padding-block: 1rem;
+}
+
+.tool-switch-progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  width: 36%;
+  background: var(--color-accent-gradient);
+  opacity: 0;
+  animation: tool-switch 900ms 160ms ease-in-out infinite alternate;
+}
+
+@keyframes tool-switch {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 1; transform: translateX(175%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .tool-switch-progress { opacity: 1; width: 100%; }
+}

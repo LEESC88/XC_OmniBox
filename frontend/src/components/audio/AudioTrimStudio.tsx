@@ -117,7 +117,7 @@ export default function AudioTrimStudio({
     try {
       const buffer = await decodeAudioFile(file);
       setTrimBuffer(buffer);
-      const extracted = extractAudioPeaks(buffer, 350);
+      const extracted = await extractAudioPeaks(buffer, 350);
       setPeaks(extracted);
       setStartTime(0);
       setEndTime(Math.min(30, buffer.duration));
@@ -308,7 +308,7 @@ export default function AudioTrimStudio({
     setError(null);
 
     try {
-      const sliced = trimAudioBuffer(trimBuffer, startTime, endTime, fadeIn, fadeOut);
+      const sliced = await trimAudioBuffer(trimBuffer, startTime, endTime, fadeIn, fadeOut);
       const { blob, ext } = await exportAudioBuffer(sliced, trimFormat, trimKbps);
       const baseName = trimFile.name.replace(/\.[^/.]+$/, "");
       const outputFilename = `${baseName}_cut_${formatDuration(startTime).replace(":", "m")}-${formatDuration(

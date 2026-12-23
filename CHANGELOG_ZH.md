@@ -4,6 +4,20 @@
 
 英文版本请参阅 [English Changelog](CHANGELOG.md)。
 
+## 🌟 v1.8.0 后台任务管理、文档转换与桌面导航
+
+- 切换工具后仍可查看耗时任务进度。支持取消排队任务和部分运行中的任务，空闲两分钟后回收工作线程。
+- PDF 转 Word 修复横向页面和标准字体显示，标明不可直接编辑的图片页。Word 转 PDF 在能取得源页数时检查缺页。PDF 文字定位适配裁切与旋转。
+- 表格合并保留同名列、前导零与长文本编号，拆分时区分重名文件。Markdown 转 Word 支持手动分页。
+- PDF 与 Word 批量下载生成真实 ZIP，重名文件分别保存。音频转换与 OCR 使用随包提供的本地组件。
+- 小窗口改用抽屉导航，按 **Ctrl+K** 搜索工具，按 **Esc** 退出。动画跟随系统减少动态效果设置。
+
+**Windows x64** · 手动安装只需下载 `XC_OmniBox-Setup-1.8.0.exe`，其余两个附件供自动更新使用。Word 转 PDF 需要桌面版 Word 或兼容的 WPS。PDF 文字覆盖不能用于敏感信息脱敏。
+
+[中文手册](https://github.com/LEESC88/XC_OmniBox/blob/v1.8.0/USER_MANUAL.md)
+
+---
+
 ## 🌟 v1.7.6 高精度 Exact-Layout PDF 转 Word 引擎、高保真 Markdown 实时阅读预览与运行稳定性升级
 
 ### 📄 PDF 转 Word 引擎深度重构

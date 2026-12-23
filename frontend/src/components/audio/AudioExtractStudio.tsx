@@ -168,7 +168,7 @@ export default function AudioExtractStudio({
     try {
       let buffer = await decodeAudioFile(videoFile);
       if (extractRangeMode === "clip" && extractEndTime > extractStartTime) {
-        buffer = trimAudioBuffer(buffer, extractStartTime, extractEndTime);
+        buffer = await trimAudioBuffer(buffer, extractStartTime, extractEndTime);
       }
       const { blob, ext } = await exportAudioBuffer(buffer, extractFormat, extractKbps);
       const baseName = videoFile.name.replace(/\.[^/.]+$/, "");

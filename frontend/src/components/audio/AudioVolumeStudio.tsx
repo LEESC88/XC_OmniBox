@@ -16,6 +16,7 @@ import {
   getAudioContext,
   decodeAudioFile,
   adjustVolumeAndNormalize,
+  previewGain,
   enhanceVoiceClarity,
   exportAudioBuffer,
   formatDuration,
@@ -62,16 +63,7 @@ export default function AudioVolumeStudio({
     if (ab === "original") return 1.0;
     if (mode === "gain") return Math.max(0, gain / 100);
     if (!buf) return 1.0;
-    let peak = 0.0001;
-    for (let c = 0; c < buf.numberOfChannels; c++) {
-      const data = buf.getChannelData(c);
-      const step = Math.max(1, Math.floor(data.length / 5000));
-      for (let i = 0; i < data.length; i += step) {
-        const v = Math.abs(data[i]);
-        if (v > peak) peak = v;
-      }
-    }
-    return Math.min(10.0, 0.98 / peak);
+    return previewGain(buf);
   };
 
   const stopPreview = () => {
@@ -178,7 +170,7 @@ export default function AudioVolumeStudio({
     try {
       const factor = volumeMode === "gain" ? gainPercent / 100 : 1.0;
       const isNorm = volumeMode === "normalize";
-      let adjusted = adjustVolumeAndNormalize(volumeBuffer, factor, isNorm);
+      let adjusted = await adjustVolumeAndNormalize(volumeBuffer, factor, isNorm);
 
       if (filterRumble || boostPresence || compressDynamics) {
         adjusted = await enhanceVoiceClarity(adjusted, {

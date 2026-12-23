@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execSync } = require('child_process');
+const office = require('./officeService');
 const { PDFDocument, rgb, degrees } = require('pdf-lib');
 const fontkit = require('@pdf-lib/fontkit');
 const { ZipArchive } = require('archiver');
@@ -112,7 +112,7 @@ class DocumentService {
       cMapUrl: cMapUrl || undefined,
       cMapPacked: Boolean(cMapUrl),
       standardFontDataUrl: standardFontDataUrl || undefined,
-      useSystemFonts: true,
+      useSystemFonts: false, // Node 画布使用随包标准字体的轮廓，避免基础字体渲染为空白。
       disableFontFace: true, // 核心：Node.js 环境下无 DOM @font-face，必须设为 true 让 pdfjs 直接按矢量路径渲染字形，彻底消除方框乱码 (Tofu)
       ...extraOptions,
     });
@@ -780,7 +780,7 @@ class DocumentService {
         }
       } catch (_) {}
 
-      const optimizeCode = quality === 'low' ? '1' : '0';
+      const optimizeCode = ['low', 'light'].includes(quality) ? '1' : '0';
       const readOnlyFlag = emojiItems.length > 0 ? '$false' : '$true';
       const emojiReplacePsLines = emojiItems.flatMap((item) => [
         `  try {`,
@@ -811,17 +811,24 @@ class DocumentService {
       const psContent = [
         `$ErrorActionPreference = "Stop"`,
         `$word = $null`,
+        `$doc = $null`,
         `try { $word = New-Object -ComObject Word.Application } catch {`,
-        `  try { $word = New-Object -ComObject KWPS.Application } catch { throw "NO_COM" }`,
+        `  try { $word = New-Object -ComObject KWPS.Application; Write-Output "WPS_COM" } catch { exit 42 }`,
         `}`,
-        `$word.Visible = $false`,
-        `$word.DisplayAlerts = 0`,
         `try {`,
+        `  $word.Visible = $false`,
+        `  $word.DisplayAlerts = 0`,
+        `  try { $word.AutomationSecurity = 3 } catch {}`,
         `  $doc = $word.Documents.Open("${inputDocx.replace(/\\/g, '\\\\')}", $false, ${readOnlyFlag})`,
         ...emojiReplacePsLines,
+        '  try {',
+        '    $doc.Repaginate()',
+        '    $pages = $doc.ComputeStatistics(2)',
+        '    if ($pages -gt 0) { Write-Output ("XC_PAGES=" + $pages) }',
+        '  } catch {}',
         `  $doc.ExportAsFixedFormat("${outputPdf.replace(/\\/g, '\\\\')}", 17, $false, ${optimizeCode})`,
-        `  $doc.Close($false)`,
         `} finally {`,
+        `  if ($doc) { try { $doc.Close([ref]$false) } catch { $doc.Close($false) } }`,
         `  if ($word) {`,
         `    $word.Quit()`,
         `    [System.Runtime.Interopservices.Marshal]::ReleaseComObject($word) | Out-Null`,
@@ -831,61 +838,8 @@ class DocumentService {
 
       fs.writeFileSync(psScriptPath, '\uFEFF' + psContent, 'utf8');
 
-      try {
-        execSync(`powershell -NoProfile -ExecutionPolicy Bypass -File "${psScriptPath}"`, {
-          timeout: 60000,
-          windowsHide: true,
-          stdio: 'ignore',
-        });
-      } catch (_) {}
-
-      if (fs.existsSync(outputPdf)) {
-        const pdfData = fs.readFileSync(outputPdf);
-        return {
-          buffer: pdfData,
-          filename: finalPdfName,
-        };
-      }
-
-      // 内置纯 Node.js 兜底渲染引擎 (当系统未安装 Office 或 COM 受限时保障可用)
-      const doc = await PDFDocument.create();
-      doc.registerFontkit(fontkit);
-      let font = null;
-      for (const fPath of ['C:/Windows/Fonts/simhei.ttf', 'C:/Windows/Fonts/msyh.ttc']) {
-        if (fs.existsSync(fPath)) {
-          try {
-            font = await doc.embedFont(fs.readFileSync(fPath), { subset: true });
-            break;
-          } catch (_) {}
-        }
-      }
-      const page = doc.addPage([595.28, 841.89]);
-      let extractedText = '';
-      try {
-        const unzipper = getUnzipper();
-        const dir = await unzipper.Open.buffer(buffer);
-        const docXmlFile = dir.files.find((f) => f.path === 'word/document.xml');
-        if (docXmlFile) {
-          const rawXml = (await docXmlFile.buffer()).toString('utf8');
-          const matches = rawXml.match(/<w:t[^>]*>([^<]+)<\/w:t>/g) || [];
-          extractedText = matches.map((m) => m.replace(/<[^>]+>/g, '')).join(' ');
-        }
-      } catch (_) {}
-      if (!extractedText) {
-        extractedText = fileName;
-      }
-      page.drawText(extractedText.slice(0, 1500), {
-        x: 50,
-        y: 780,
-        size: 12,
-        font: font || undefined,
-        maxWidth: 495,
-      });
-      const fallbackBytes = await doc.save();
-      return {
-        buffer: Buffer.from(fallbackBytes),
-        filename: finalPdfName,
-      };
+      const result = await office.exportPdf(psScriptPath, outputPdf);
+      return { ...result, filename: finalPdfName };
     } finally {
       try {
         fs.rmSync(tempDir, { recursive: true, force: true });
@@ -1742,6 +1696,12 @@ class DocumentService {
     };
 
     const pageCount = pdfDoc.getPageCount();
+    for (const patch of rawPatches) {
+      const index = Number(patch?.pageIndex);
+      if (!Number.isInteger(index) || index < 0 || index >= pageCount) {
+        throw new Error('编辑页码超出范围，当前 PDF 共 ' + pageCount + ' 页。');
+      }
+    }
 
     // 预处理：若收到未预挂载 reflowSegments 的单字修改补丁，自动关联所在行并构造同行后续词元重排队列
     let effectivePatches = [...rawPatches];
@@ -1749,6 +1709,7 @@ class DocumentService {
       (p) =>
         !p.isHighlight &&
         !p.isMoved &&
+        !pdfDoc.getPage(Number(p.pageIndex)).getRotation().angle &&
         (!Array.isArray(p.reflowSegments) || p.reflowSegments.length === 0) &&
         typeof p.x === 'number' &&
         typeof p.y === 'number' &&
@@ -1783,7 +1744,7 @@ class DocumentService {
               const matchedByItemIdx = new Map();
               effectivePatches.forEach((p, patchIdx) => {
                 if (consumedPatchIndices.has(patchIdx)) return;
-                if (Number(p.pageIndex) !== pIdx || p.isHighlight || p.isMoved) return;
+                if (Number(p.pageIndex) !== pIdx || p.isHighlight || p.isMoved || pdfDoc.getPage(pIdx).getRotation().angle) return;
                 if (Array.isArray(p.reflowSegments) && p.reflowSegments.length > 0) return;
 
                 // 若补丁明确标记为整行级补丁 (targetItemId 为行 ID 如 p0_l0，或宽度已覆盖整行)，不拆分为单字重排
@@ -1875,7 +1836,15 @@ class DocumentService {
       if (isNaN(pageIdx) || pageIdx < 0 || pageIdx >= pageCount) continue;
 
       const page = pdfDoc.getPage(pageIdx);
-      const { width: pWidth, height: pHeight } = page.getSize();
+      const angle = (page.getRotation().angle % 360 + 360) % 360;
+      const crop = page.getCropBox();
+      const media = page.getMediaBox();
+      const left = Math.max(crop.x, media.x);
+      const bottom = Math.max(crop.y, media.y);
+      const right = Math.min(crop.x + crop.width, media.x + media.width);
+      const topEdge = Math.min(crop.y + crop.height, media.y + media.height);
+      const pWidth = angle % 180 ? topEdge - bottom : right - left;
+      const pHeight = angle % 180 ? right - left : topEdge - bottom;
       let x = Number(patch.x);
       let y = Number(patch.y);
       let width = Number(patch.width);
@@ -1891,7 +1860,17 @@ class DocumentService {
         patch.width > 0 &&
         patch.height > 0;
 
-      if ((patch.isMoved || !hasExactVectorCoords) && patch.leftPercent !== undefined && patch.topPercent !== undefined) {
+      const fromPreview = (patch.isMoved || !hasExactVectorCoords || angle !== 0) &&
+        patch.leftPercent !== undefined && patch.topPercent !== undefined;
+      // Convert a point on the visible page back into PDF coordinates, including its rotation.
+      const anchor = (px, py) => {
+        if (!fromPreview) return { x: px, y: py };
+        if (angle === 90) return { x: right - py, y: bottom + px, rotate: degrees(90) };
+        if (angle === 180) return { x: right - px, y: topEdge - py, rotate: degrees(180) };
+        if (angle === 270) return { x: left + py, y: topEdge - px, rotate: degrees(270) };
+        return { x: left + px, y: bottom + py };
+      };
+      if (fromPreview) {
         x = (Number(patch.leftPercent) / 100) * pWidth;
         width = Math.max(2, (Number(patch.widthPercent) / 100) * pWidth);
         const top = (Number(patch.topPercent) / 100) * pHeight;
@@ -1919,8 +1898,7 @@ class DocumentService {
         const hlY = isBaseline ? (y - height * 0.22) - hlPaddingY : y - hlPaddingY;
         const hlH = height * 1.08 + hlPaddingY * 2;
         page.drawRectangle({
-          x: x - hlPaddingX,
-          y: hlY,
+          ...anchor(x - hlPaddingX, hlY),
           width: width + hlPaddingX * 2,
           height: hlH,
           color: hlColor,
@@ -2014,8 +1992,7 @@ class DocumentService {
           const maskWidth = Math.max(2, maskRight - minLeft);
 
           page.drawRectangle({
-            x: minLeft,
-            y: maskY,
+            ...anchor(minLeft, maskY),
             width: maskWidth,
             height: maskH,
             color: maskColor,
@@ -2028,14 +2005,13 @@ class DocumentService {
             const drawY = isBaseline ? y : y + (height - seg.fontSize) / 2 + seg.fontSize * 0.15;
             try {
               page.drawText(seg.text, {
-                x: seg.drawX,
-                y: drawY,
+                ...anchor(seg.drawX, drawY),
                 size: seg.fontSize,
                 font: seg.font,
                 color: textColor,
               });
             } catch (drawErr) {
-              console.warn('[applyPdfTextPatches] reflow drawText error:', drawErr.message);
+              throw new Error('第 ' + (pageIdx + 1) + ' 页文字绘制失败：' + drawErr.message);
             }
           }
         }
@@ -2064,8 +2040,7 @@ class DocumentService {
         const maskWidth = Math.max(width, measuredWidth) + padding * 2;
 
         page.drawRectangle({
-          x: x - padding,
-          y: maskY,
+          ...anchor(x - padding, maskY),
           width: maskWidth,
           height: maskH,
           color: maskColor,
@@ -2078,14 +2053,13 @@ class DocumentService {
         const drawY = isBaseline ? y : y + (height - targetFontSize) / 2 + targetFontSize * 0.15;
         try {
           page.drawText(newText, {
-            x,
-            y: drawY,
+            ...anchor(x, drawY),
             size: targetFontSize,
             font,
             color: textColor,
           });
         } catch (drawErr) {
-          console.warn('[applyPdfTextPatches] drawText error:', drawErr.message);
+          throw new Error('第 ' + (pageIdx + 1) + ' 页文字绘制失败：' + drawErr.message);
         }
       }
     }

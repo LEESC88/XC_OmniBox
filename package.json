@@ -1,11 +1,13 @@
 {
   "name": "xc-omnibox",
-  "version": "1.7.6",
+  "version": "1.8.0",
   "description": "XC_OmniBox (XC 万象箱) - 全能多媒体创作效率桌面客户端",
   "author": "LEESC88",
   "private": true,
   "main": "electron/main.js",
   "scripts": {
+    "test": "node --test tests/*.test.js",
+    "typecheck": "npm --prefix frontend run typecheck",
     "dev": "node scripts/start-dev.js frontend",
     "dev:electron": "node scripts/start-dev.js electron",
     "build:frontend": "npm --prefix frontend run build",
@@ -17,9 +19,14 @@
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
+    "@ffmpeg-installer/win32-x64": "^4.1.0",
     "@napi-rs/canvas": "^1.0.11",
     "@pdf-lib/fontkit": "^1.1.1",
     "@pdfsmaller/pdf-encrypt-lite": "^1.2.0",
+    "@tesseract.js-data/chi_sim": "^1.0.0",
+    "@tesseract.js-data/chi_tra": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/jpn": "^1.0.0",
     "archiver": "^8.0.0",
     "diff": "^9.0.0",
     "docx": "^9.12.0",
@@ -30,6 +37,7 @@
     "prismjs": "^1.30.0",
     "qrcode": "^1.5.4",
     "sharp": "^0.35.5",
+    "tesseract.js": "^7.0.0",
     "unzipper": "^0.12.5",
     "xlsx": "^0.18.5"
   },
@@ -48,11 +56,12 @@
     },
     "asar": true,
     "asarUnpack": [
-      "**/*.node",
-      "**/@img/sharp-win32-x64/**",
-      "**/@napi-rs/canvas-win32-x64-msvc/**"
+      "electron/services/**/*",
+      "node_modules/**/*"
     ],
+    "npmRebuild": false,
     "files": [
+      "!node_modules/canvas/**",
       "electron/**/*",
       "frontend/out/**/*",
       "resources/**/*"

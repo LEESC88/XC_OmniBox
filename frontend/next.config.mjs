@@ -6,12 +6,6 @@ const nextConfig = {
     unoptimized: true,
   },
   trailingSlash: true,
-  typescript: {
-    ignoreBuildErrors: true,
-  },
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
 };
 
 export default nextConfig;

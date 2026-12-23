@@ -11,8 +11,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  decodeAudioFile,
-  exportAudioBuffer,
+  convertAudioFile,
   formatDuration,
 } from "@/lib/audioProcessor";
 import { formatBytes } from "@/lib/imageProcessor";
@@ -110,9 +109,7 @@ export default function AudioConvertStudio({
   ): Promise<AudioResult> => {
     const file = item.raw;
     reportProgress(20);
-    const buffer = await decodeAudioFile(file);
-    reportProgress(60);
-    const { blob, ext } = await exportAudioBuffer(buffer, convertTargetFormat, convertKbps);
+    const { blob, ext, duration } = await convertAudioFile(file, convertTargetFormat, convertKbps);
     reportProgress(100);
     const baseName = file.name.replace(/\.[^/.]+$/, "");
     return {
@@ -122,7 +119,7 @@ export default function AudioConvertStudio({
       newFilename: `${baseName}.${ext}`,
       newSize: blob.size,
       blob,
-      duration: buffer.duration,
+      duration,
     };
   };
 

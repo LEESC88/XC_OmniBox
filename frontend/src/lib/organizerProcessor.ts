@@ -48,81 +48,6 @@ export interface OrganizePlanOptions {
   onlyTopLevel?: boolean;
 }
 
-const EXT_CATEGORY_MAP: Record<string, string> = {
-  // 文档
-  ".pdf": "文档 (Documents)",
-  ".doc": "文档 (Documents)",
-  ".docx": "文档 (Documents)",
-  ".xls": "文档 (Documents)",
-  ".xlsx": "文档 (Documents)",
-  ".ppt": "文档 (Documents)",
-  ".pptx": "文档 (Documents)",
-  ".txt": "文档 (Documents)",
-  ".md": "文档 (Documents)",
-  ".csv": "文档 (Documents)",
-  // 图片
-  ".jpg": "图片 (Images)",
-  ".jpeg": "图片 (Images)",
-  ".png": "图片 (Images)",
-  ".webp": "图片 (Images)",
-  ".gif": "图片 (Images)",
-  ".svg": "图片 (Images)",
-  ".bmp": "图片 (Images)",
-  ".heic": "图片 (Images)",
-  ".raw": "图片 (Images)",
-  // 视频
-  ".mp4": "视频 (Videos)",
-  ".mov": "视频 (Videos)",
-  ".mkv": "视频 (Videos)",
-  ".avi": "视频 (Videos)",
-  ".webm": "视频 (Videos)",
-  ".flv": "视频 (Videos)",
-  // 音频
-  ".mp3": "音频 (Audios)",
-  ".wav": "音频 (Audios)",
-  ".flac": "音频 (Audios)",
-  ".aac": "音频 (Audios)",
-  ".m4a": "音频 (Audios)",
-  ".ogg": "音频 (Audios)",
-  // 压缩包
-  ".zip": "压缩包 (Archives)",
-  ".rar": "压缩包 (Archives)",
-  ".7z": "压缩包 (Archives)",
-  ".tar": "压缩包 (Archives)",
-  ".gz": "压缩包 (Archives)",
-  // 安装程序
-  ".exe": "安装包 (Installers)",
-  ".msi": "安装包 (Installers)",
-  ".pkg": "安装包 (Installers)",
-  ".dmg": "安装包 (Installers)",
-  // 代码工程
-  ".js": "代码 (Code)",
-  ".ts": "代码 (Code)",
-  ".tsx": "代码 (Code)",
-  ".jsx": "代码 (Code)",
-  ".py": "代码 (Code)",
-  ".json": "代码 (Code)",
-  ".html": "代码 (Code)",
-  ".css": "代码 (Code)",
-};
-
-const IGNORED_SYSTEM_FILES = new Set([
-  "desktop.ini",
-  "thumbs.db",
-  ".ds_store",
-  "icon\r",
-]);
-
-function isInsideSubdirectory(file: FileItemMeta): boolean {
-  if (!file.relPath) return false;
-  const normalized = file.relPath.replace(/\\/g, "/");
-  const segments = normalized.split("/").filter(Boolean);
-  if (file.fileObj && file.relPath.includes("/")) {
-    return segments.length > 2;
-  }
-  return segments.length > 1;
-}
-
 async function invokeNative<T = any>(channel: string, payload: any): Promise<T> {
   if (typeof window !== "undefined" && (window as any).electronAPI?.invoke) {
     try {
@@ -140,81 +65,20 @@ async function invokeNative<T = any>(channel: string, payload: any): Promise<T> 
 }
 
 /**
- * 依据规则生成智能归档计划 (UI 预测与视图渲染)
+ * 依据规则生成智能归档计划 (后端生成，保留文件选择器句柄)
  */
-export function generateOrganizePlan(
+export async function generateOrganizePlan(
   files: FileItemMeta[],
   rule: OrganizeRuleType,
   baseFolderPath?: string,
   options?: OrganizePlanOptions
-): OrganizePlanItem[] {
-  const plan: OrganizePlanItem[] = [];
-
-  for (const file of files) {
-    const lowerName = file.name.toLowerCase();
-    const lowerExt = file.ext.toLowerCase();
-
-    if (
-      IGNORED_SYSTEM_FILES.has(lowerName) ||
-      lowerName.startsWith("~$") ||
-      lowerExt === ".lnk" ||
-      lowerExt === ".url"
-    ) {
-      continue;
-    }
-
-    if (options?.onlyTopLevel && isInsideSubdirectory(file)) {
-      continue;
-    }
-
-    let category = "其他文件 (Others)";
-    let targetSubDir = "其他文件";
-
-    if (rule === "by-type") {
-      category = EXT_CATEGORY_MAP[lowerExt] || "其他文件 (Others)";
-      targetSubDir = category.split(" ")[0];
-    } else if (rule === "by-date") {
-      const d = new Date(file.mtime);
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, "0");
-      category = `${y}年${m}月`;
-      targetSubDir = `${y}-${m}`;
-    } else if (rule === "clean-empty") {
-      if (file.size !== 0) {
-        continue;
-      }
-      category = "0KB 空文件 (Empty Files)";
-      targetSubDir = "0KB_空文件隔离区";
-    }
-
-    const targetRelativePath = `${targetSubDir}/${file.name}`;
-    let targetFullPath: string | undefined = undefined;
-    if (baseFolderPath) {
-      const sep = baseFolderPath.includes("/") ? "/" : "\\";
-      targetFullPath = `${baseFolderPath}${sep}${targetSubDir}${sep}${file.name}`;
-      if (
-        file.path &&
-        file.path.replace(/\//g, "\\").toLowerCase() ===
-          targetFullPath.replace(/\//g, "\\").toLowerCase()
-      ) {
-        continue;
-      }
-    }
-
-    plan.push({
-      id: `plan_${file.name}_${file.size}_${file.mtime}`,
-      sourcePath: file.path,
-      fileName: file.name,
-      size: file.size,
-      category,
-      targetSubDir,
-      targetRelativePath,
-      targetFullPath,
-      fileObj: file.fileObj,
-    });
-  }
-
-  return plan;
+): Promise<OrganizePlanItem[]> {
+  const sources = new Map(files.map(file => [file.path, file.fileObj]));
+  const plan = await invokeNative<OrganizePlanItem[]>("files:generate-organize-plan", {
+    files: files.map(({ fileObj, ...meta }) => ({ ...meta, fromPicker: Boolean(fileObj) })),
+    rule, baseFolderPath, options,
+  });
+  return plan.map(item => ({ ...item, fileObj: sources.get(item.sourcePath) }));
 }
 
 function isAbsoluteLocalPath(p?: string): boolean {

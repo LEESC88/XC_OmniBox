@@ -1,8 +1,9 @@
 {
   "name": "omni-toolbox-frontend",
-  "version": "1.7.6",
+  "version": "1.8.0",
   "private": true,
   "scripts": {
+    "typecheck": "tsc --noEmit --incremental false",
     "dev": "next dev -p 3000",
     "build": "next build",
     "start": "next start -p 3000"

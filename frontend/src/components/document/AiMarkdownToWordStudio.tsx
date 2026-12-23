@@ -814,8 +814,8 @@ export default function AiMarkdownToWordStudio({
             onChange={(e) => setContent(e.target.value)}
             placeholder={
               lang === "en"
-                ? "Paste AI-generated text or Markdown here (supports tables, code blocks, checklists), or drag & drop a .md / .txt file..."
-                : "在此直接粘贴从 DeepSeek、Kimi、ChatGPT 复制的文字或 Markdown（支持复杂表格、代码块、勾选项），或将 .md / .txt 文件拖入此处..."
+                ? "Paste AI-generated text or Markdown here (supports tables, code blocks, checklists), or drag & drop a .md / .txt file. Use <!-- pagebreak --> on its own line to start a new page."
+                : "在此直接粘贴从 DeepSeek、Kimi、ChatGPT 复制的文字或 Markdown（支持复杂表格、代码块、勾选项），或将 .md / .txt 文件拖入此处。单独一行输入 <!-- pagebreak --> 可分页。"
             }
             className="w-full flex-1 min-h-[500px] p-5 sm:p-6 text-xs sm:text-sm font-mono leading-relaxed bg-transparent text-coconut-900 dark:text-darkbg-text focus:outline-none resize-none"
           />
@@ -1242,6 +1242,14 @@ export default function AiMarkdownToWordStudio({
                             </pre>
                           )}
                         </div>
+                      </div>
+                    );
+                  }
+
+                  if (b.type === "pagebreak") {
+                    return (
+                      <div key={idx} className="my-4 border-t border-dashed border-slate-400 text-center text-xs text-slate-500">
+                        {lang === "en" ? "Page break" : "分页符"}
                       </div>
                     );
                   }

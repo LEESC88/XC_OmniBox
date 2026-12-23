@@ -4,6 +4,20 @@ All notable updates and releases for **XC_OmniBox** will be documented in this f
 
 For the Chinese version, see [中文更新日志](CHANGELOG_ZH.md).
 
+## 🌟 v1.8.0 Background tasks, document fidelity and desktop navigation
+
+- Track long-running tasks across tools. Cancel queued jobs or supported running jobs. Idle workers release memory after two minutes.
+- PDF to Word preserves landscape pages and marks image-only pages. Word to PDF checks for missing pages when Office reports a source page count. PDF overlays follow cropped and rotated pages.
+- Excel and CSV merge keeps duplicate columns and long text IDs. Splitting disambiguates conflicting file names. Markdown to Word supports explicit page breaks.
+- Batch PDF and Word downloads now create real ZIP archives. Audio conversion and OCR use bundled local components.
+- Narrow windows use a navigation drawer. Press **Ctrl+K** to find tools and **Esc** to close. Reduced motion follows the system preference.
+
+**Windows x64** · Run `XC_OmniBox-Setup-1.8.0.exe`. The updater uses the other two assets. Desktop Word or compatible WPS is required for Word to PDF. PDF text overlays do not securely redact content.
+
+[User manual](https://github.com/LEESC88/XC_OmniBox/blob/v1.8.0/USER_MANUAL_EN.md)
+
+---
+
 ## 🌟 v1.7.6 Exact-Layout PDF-to-Word Engine, Rich Markdown Live Preview & Dev Stability Fixes
 
 ### 📄 High-Fidelity PDF-to-Word Engine Overhaul

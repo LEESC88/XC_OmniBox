@@ -9,6 +9,7 @@ export interface HealthStatus {
   engines: {
     pdf2docx: boolean;
     windows_word_com_available: boolean;
+    windows_wps_com_available: boolean;
     libreoffice_available: boolean;
   };
 }
@@ -16,7 +17,7 @@ export interface HealthStatus {
 /**
  * 封装安全的 Electron 进程内 IPC 调用
  */
-async function invokeNative<T = any>(channel: string, payload: any): Promise<T> {
+export async function invokeNative<T = any>(channel: string, payload: any): Promise<T> {
   if (typeof window !== "undefined" && (window as any).electronAPI?.invoke) {
     try {
       const res = await (window as any).electronAPI.invoke(channel, payload);
@@ -25,8 +26,12 @@ async function invokeNative<T = any>(channel: string, payload: any): Promise<T> 
       }
       return res as T;
     } catch (err: any) {
-      console.error(`[IPC Error] Channel ${channel} failed:`, err);
-      throw err;
+      const message = String(err?.message || err)
+        .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
+      if (message === "任务已取消") {
+        throw new DOMException(message, "AbortError");
+      }
+      throw new Error(message || "处理失败，请稍后重试");
     }
   }
   throw new Error("桌面端原生引擎未就绪 (仅支持在 XC_OmniBox 桌面客户端中运行)");
@@ -37,27 +42,9 @@ function toBlob(buffer: any, type?: string): Blob {
 }
 
 export async function checkHealth(): Promise<HealthStatus> {
-  if (typeof window !== "undefined" && (window as any).electronAPI?.checkBackendHealth) {
-    await (window as any).electronAPI.checkBackendHealth();
-    return {
-      status: "healthy",
-      platform: "win32",
-      engines: {
-        pdf2docx: true,
-        windows_word_com_available: true,
-        libreoffice_available: false,
-      },
-    };
-  }
-  return {
-    status: "healthy",
-    platform: "win32",
-    engines: {
-      pdf2docx: true,
-      windows_word_com_available: true,
-      libreoffice_available: false,
-    },
-  };
+  const api = typeof window !== "undefined" && (window as any).electronAPI;
+  if (!api?.checkBackendHealth) throw new Error("桌面服务未连接");
+  return api.checkBackendHealth();
 }
 
 export type PdfToWordMode = "auto" | "word-com" | "image";
@@ -652,7 +639,7 @@ export interface MarkdownInlineRun {
 }
 
 export interface MarkdownPreviewBlock {
-  type: "heading" | "paragraph" | "table" | "code" | "blockquote" | "list" | "hr";
+  type: "heading" | "paragraph" | "table" | "code" | "blockquote" | "list" | "hr" | "pagebreak";
   level?: number;
   text?: string;
   runs?: MarkdownInlineRun[];

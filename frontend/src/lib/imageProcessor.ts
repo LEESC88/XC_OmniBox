@@ -1,3 +1,5 @@
+import { invokeNative } from "./api";
+
 /**
  * XC_OmniBox - 图像处理服务调度层 (IPC 桥接)
  * 严格遵循前后端职责隔离守则 (Rule 6)：
@@ -27,22 +29,6 @@ export function loadImageFromFile(file: File | Blob): Promise<HTMLImageElement> 
     };
     img.src = url;
   });
-}
-
-async function invokeNative<T = any>(channel: string, payload: any): Promise<T> {
-  if (typeof window !== "undefined" && (window as any).electronAPI?.invoke) {
-    try {
-      const res = await (window as any).electronAPI.invoke(channel, payload);
-      if (res && res.error) {
-        throw new Error(res.error);
-      }
-      return res as T;
-    } catch (err: any) {
-      console.error(`[IPC Error] Channel ${channel} failed:`, err);
-      throw err;
-    }
-  }
-  throw new Error("桌面端原生服务未就绪 (仅支持在桌面客户端中运行)");
 }
 
 function getMimeType(filename: string): string {

@@ -1,4 +1,4 @@
-import JSZip from "jszip";
+import { createZipBundle } from "./imageProcessor";
 import { downloadBlob } from "./api";
 
 export type QueueItemStatus = "waiting" | "processing" | "completed" | "error" | "cancelled";
@@ -166,7 +166,7 @@ export async function executeBatchQueue<TInput, TOutput>(
         item.durationMs = item.completedAt - (item.startedAt || item.completedAt);
       } catch (err: any) {
         // 单个任务失败进行错误隔离，不影响队列整体
-        item.status = "error";
+        item.status = err?.name === "AbortError" ? "cancelled" : "error";
         item.error = err?.message || String(err) || "Processing failed";
         item.completedAt = Date.now();
         item.durationMs = item.completedAt - (item.startedAt || item.completedAt);
@@ -239,36 +239,13 @@ export async function exportBatchFiles(
         };
       }
     } catch (e: any) {
+      if (String(e?.message).includes("任务已取消")) throw new DOMException("任务已取消", "AbortError");
       console.warn("Electron native save failed, falling back to ZIP bundle:", e);
     }
   }
 
-  // 纯 Web 环境或降级：JSZip 打包下载
-  const zip = new JSZip();
-  const nameTracker = new Map<string, number>();
-
-  items.forEach((item) => {
-    let name = item.filename;
-    if (nameTracker.has(name)) {
-      const count = nameTracker.get(name)! + 1;
-      nameTracker.set(name, count);
-      const parts = name.split(".");
-      const ext = parts.pop();
-      name = `${parts.join(".")}_(${count}).${ext}`;
-    } else {
-      nameTracker.set(name, 0);
-    }
-    zip.file(name, item.blob);
-  });
-
-  const zipBlob = await zip.generateAsync({
-    type: "blob",
-    compression: "DEFLATE",
-    compressionOptions: { level: 6 },
-  });
-
-  const finalZipName = options.zipName || `batch_export_${Date.now()}.zip`;
-  downloadBlob(zipBlob, finalZipName);
+  const zip = await createZipBundle(items, options.zipName || `batch_export_${Date.now()}.zip`);
+  downloadBlob(zip.blob, zip.filename);
 
   return {
     type: "zip",

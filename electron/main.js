@@ -202,11 +202,9 @@ app.commandLine.appendSwitch('high-dpi-support', '1');
 app.commandLine.appendSwitch('enable-font-antialiasing');
 app.commandLine.appendSwitch('force-color-profile', 'srgb');
 
-// 强制释放 Chromium 引擎 GPU 硬件加速，确保高刷屏 60~120 FPS 满帧丝滑运行
-app.commandLine.appendSwitch('enable-gpu-rasterization');
-app.commandLine.appendSwitch('enable-zero-copy');
-app.commandLine.appendSwitch('ignore-gpu-blocklist');
-app.commandLine.appendSwitch('enable-features', 'CanvasOopRasterization,Accelerated2dCanvas,VaapiVideoDecoder');
+// Respect Chromium's GPU compatibility checks. Allow a software-rendering
+// diagnostic session on machines with unstable display drivers.
+if (process.env.XC_DISABLE_GPU === '1') app.disableHardwareAcceleration();
 
 function createWindow() {
   const iconPath = path.join(__dirname, '../resources/icon.ico');

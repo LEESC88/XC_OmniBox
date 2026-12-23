@@ -696,6 +696,7 @@ function parseMarkdownToAst(rawContent, options = {}) {
   const normalized = normalizeInputContent(rawContent, cleanAi);
   const lines = normalized.split('\n');
 
+  const pageBreak = /^(?:<!--\s*page-?break\s*-->|\\newpage)$/i;
   const blocks = [];
   let i = 0;
 
@@ -705,6 +706,14 @@ function parseMarkdownToAst(rawContent, options = {}) {
 
     // 1. 空行跳过
     if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    if (pageBreak.test(trimmed)) {
+      if (blocks.length && blocks[blocks.length - 1].type !== 'pagebreak') {
+        blocks.push({ type: 'pagebreak' });
+      }
       i++;
       continue;
     }
@@ -938,7 +947,7 @@ function parseMarkdownToAst(rawContent, options = {}) {
       const cur = lines[i];
       const curTrim = cur.trim();
       if (
-        !curTrim ||
+        !curTrim || pageBreak.test(curTrim) ||
         /^(`{3,}|~{3,})/.test(curTrim) ||
         curTrim.startsWith('$$') ||
         /^(?:-{3,}|\*{3,}|_{3,})$/.test(curTrim) ||
@@ -958,6 +967,7 @@ function parseMarkdownToAst(rawContent, options = {}) {
         break;
       }
     }
+    if (!paraLines.length) paraLines.push(lines[i++].trim());
     const rawPara = paraLines.map((l) => l.replace(/\\$/, '')).join(' ');
     if (rawPara) {
       blocks.push({
@@ -968,6 +978,8 @@ function parseMarkdownToAst(rawContent, options = {}) {
       });
     }
   }
+
+  if (blocks[blocks.length - 1]?.type === 'pagebreak') blocks.pop();
 
   // 自动提取主标题（若首个块为 H1/H2 或首段独立标题）
   let detectedTitle = '';
@@ -2039,6 +2051,14 @@ async function markdownToWord({
           children: [],
         })
       );
+      continue;
+    }
+
+    if (block.type === 'pagebreak') {
+      children.push(new Paragraph({
+        pageBreakBefore: true,
+        spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT },
+      }));
       continue;
     }
 

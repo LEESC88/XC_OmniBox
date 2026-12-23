@@ -467,17 +467,25 @@ class ImageService {
         });
         archive.on('error', (err) => reject(err));
 
+        const names = new Set();
         for (let i = 0; i < files.length; i++) {
           const f = files[i];
           const buf = Buffer.isBuffer(f.buffer) ? f.buffer : Buffer.from(f.buffer);
-          archive.append(buf, { name: f.name || `file_${i + 1}` });
+          const original = String(f.name || '').split(/[\\/]/).pop().replace(/[. ]+$/, '') || 'file_' + (i + 1);
+          const dot = original.lastIndexOf('.');
+          const stem = dot > 0 ? original.slice(0, dot) : original;
+          const ext = dot > 0 ? original.slice(dot) : '';
+          let name = original, suffix = 1;
+          while (names.has(name.toLowerCase())) name = stem + ' (' + (++suffix) + ')' + ext;
+          names.add(name.toLowerCase());
+          archive.append(buf, { name });
           if (onProgress) {
             const pct = Math.round(((i + 1) / files.length) * 90);
             onProgress({ task: 'image:bundle-zip', current: i + 1, total: files.length, percent: pct, message: `正在写入归档: ${f.name}` });
           }
         }
 
-        archive.finalize();
+        archive.finalize().catch(reject);
       } catch (err) {
         reject(err);
       }

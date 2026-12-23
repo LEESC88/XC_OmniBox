@@ -46,7 +46,7 @@ import PdfInplaceTextStudio from "@/components/document/PdfInplaceTextStudio";
 import AiToolbox from "@/components/AiToolbox";
 
 import { useI18n } from "@/lib/i18n";
-import { formatBytes } from "@/lib/imageProcessor";
+import { createZipBundle, formatBytes } from "@/lib/imageProcessor";
 import { exportBatchFiles } from "@/lib/batchQueueManager";
 import {
   convertPdfToWord,
@@ -78,6 +78,7 @@ export type PdfTabType =
   | "ai-searchable-pdf";
 
 export interface PdfToolboxProps {
+  health?: import("@/lib/api").HealthStatus | null;
   currentTab?: PdfTabType;
   onTabChange?: (tab: PdfTabType) => void;
   incomingFiles?: File[];
@@ -85,6 +86,7 @@ export interface PdfToolboxProps {
 }
 
 export default function PdfToolbox({
+  health,
   currentTab,
   onTabChange,
   incomingFiles,
@@ -321,6 +323,9 @@ export default function PdfToolbox({
       let usedEngine: string | undefined;
 
       const formatEngineBadge = (eng?: string) => {
+        if (eng === "mixed-layout") {
+          return lang === "en" ? "Editable and image pages" : "混合版面，部分页面为图片";
+        }
         if (eng === "exact-layout") {
           return lang === "en" ? "Exact-Layout Fidelity Engine" : "高精度精确版面引擎";
         }
@@ -368,13 +373,22 @@ export default function PdfToolbox({
             );
             try {
               const res = await convertPdfToWord(f, 0, undefined, pdfToWordMode);
-              if (!batchEngine && res.engine) batchEngine = res.engine;
+              if (!batchEngine) batchEngine = res.engine;
+              else if (res.engine && (res.engine === "mixed-layout" ||
+                (batchEngine !== res.engine && [batchEngine, res.engine].includes("page-image")))) {
+                batchEngine = "mixed-layout";
+              }
               batchResults.push({
                 blob: res.blob,
                 filename: res.filename,
                 size: res.blob.size,
               });
             } catch (err: any) {
+              if (err.name === "AbortError") {
+                if (!batchResults.length) throw err;
+                failedFiles.push({ name: f.name, reason: lang === "en" ? "Batch stopped" : "已取消，后续文件未执行" });
+                break;
+              }
               failedFiles.push({ name: f.name, reason: err.message || "Unknown error" });
             }
           }
@@ -382,14 +396,14 @@ export default function PdfToolbox({
           if (batchResults.length === 0) {
             throw new Error(
               lang === "en"
-                ? `All ${files.length} files failed to convert: ${failedFiles.map((e) => e.name).join(", ")}`
+                ? `All ${files.length} files failed to convert: ${failedFiles.map((e) => e.name + " (" + e.reason + ")").join(", ")}`
                 : `全部 ${files.length} 个文件转换失败: ${failedFiles.map((e) => `${e.name} (${e.reason})`).join("; ")}`,
             );
           }
 
           setExecutionResult({
             blob: batchResults[0].blob,
-            filename: `XC_PDF_to_Word_${batchResults.length}_docs.zip`,
+            filename: batchResults.length === 1 ? batchResults[0].filename : `XC_PDF_to_Word_${batchResults.length}_docs.zip`,
             size: batchResults.reduce((acc, curr) => acc + curr.size, 0),
             batchFiles: batchResults,
           });
@@ -398,8 +412,8 @@ export default function PdfToolbox({
           if (failedFiles.length > 0) {
             setError(
               lang === "en"
-                ? `Completed ${batchResults.length} files, but ${failedFiles.length} file(s) failed: ${failedFiles.map((e) => e.name).join(", ")}`
-                : `已成功转换 ${batchResults.length} 份，但有 ${failedFiles.length} 份转换失败: ${failedFiles.map((e) => e.name).join(", ")}`,
+                ? `Completed ${batchResults.length} files, but ${failedFiles.length} file(s) failed: ${failedFiles.map((e) => e.name + " (" + e.reason + ")").join(", ")}`
+                : `已成功转换 ${batchResults.length} 份，但有 ${failedFiles.length} 份转换失败: ${failedFiles.map((e) => e.name + " (" + e.reason + ")").join(", ")}`,
             );
           } else {
             setSuccessMsg(
@@ -434,6 +448,11 @@ export default function PdfToolbox({
                 size: res.blob.size,
               });
             } catch (err: any) {
+              if (err.name === "AbortError") {
+                if (!batchResults.length) throw err;
+                failedFiles.push({ name: f.name, reason: lang === "en" ? "Batch stopped" : "已取消，后续文件未执行" });
+                break;
+              }
               failedFiles.push({ name: f.name, reason: err.message || "Unknown error" });
             }
           }
@@ -441,14 +460,14 @@ export default function PdfToolbox({
           if (batchResults.length === 0) {
             throw new Error(
               lang === "en"
-                ? `All ${files.length} files failed to convert: ${failedFiles.map((e) => e.name).join(", ")}`
+                ? `All ${files.length} files failed to convert: ${failedFiles.map((e) => e.name + " (" + e.reason + ")").join(", ")}`
                 : `全部 ${files.length} 个文件转换失败: ${failedFiles.map((e) => `${e.name} (${e.reason})`).join("; ")}`,
             );
           }
 
           setExecutionResult({
             blob: batchResults[0].blob,
-            filename: `XC_Word_to_PDF_${batchResults.length}_docs.zip`,
+            filename: batchResults.length === 1 ? batchResults[0].filename : `XC_Word_to_PDF_${batchResults.length}_docs.zip`,
             size: batchResults.reduce((acc, curr) => acc + curr.size, 0),
             batchFiles: batchResults,
           });
@@ -456,8 +475,8 @@ export default function PdfToolbox({
           if (failedFiles.length > 0) {
             setError(
               lang === "en"
-                ? `Completed ${batchResults.length} files, but ${failedFiles.length} file(s) failed: ${failedFiles.map((e) => e.name).join(", ")}`
-                : `已成功转换 ${batchResults.length} 份，但有 ${failedFiles.length} 份转换失败: ${failedFiles.map((e) => e.name).join(", ")}`,
+                ? `Completed ${batchResults.length} files, but ${failedFiles.length} file(s) failed: ${failedFiles.map((e) => e.name + " (" + e.reason + ")").join(", ")}`
+                : `已成功转换 ${batchResults.length} 份，但有 ${failedFiles.length} 份转换失败: ${failedFiles.map((e) => e.name + " (" + e.reason + ")").join(", ")}`,
             );
           } else {
             setSuccessMsg(
@@ -1620,6 +1639,11 @@ export default function PdfToolbox({
             <div className="space-y-2 animate-fade-in">
               <label className="text-xs font-bold text-coconut-800 dark:text-darkbg-text">
                 {t.quality.label}
+                {health && !health.engines.windows_word_com_available && !health.engines.windows_wps_com_available && (
+                  <span className="block text-amber-600" role="status">
+                    {lang === "en" ? "Word or WPS was not detected. PDF export requires a working desktop installation." : "未检测到 Word 或 WPS。导出完整 PDF 需要可用的桌面版 Word 或 WPS。"}
+                  </span>
+                )}
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {[
@@ -1797,6 +1821,11 @@ export default function PdfToolbox({
             <div className="p-3 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-2xl flex items-center gap-2 text-rose-700 dark:text-rose-300 text-xs">
               <AlertCircle className="w-4 h-4 flex-shrink-0 text-rose-500" />
               <span>{error}</span>
+              {!loading && !executionResult && files.length > 0 && (
+                <button type="button" className="ml-auto shrink-0 underline" onClick={handleExecute}>
+                  {lang === "en" ? "Retry" : "重试"}
+                </button>
+              )}
             </div>
           )}
 
@@ -1839,11 +1868,22 @@ export default function PdfToolbox({
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <button
-                  onClick={() => {
-                    downloadBlob(
-                      executionResult.blob,
-                      executionResult.filename,
-                    );
+                  disabled={loading}
+                  onClick={async () => {
+                    const { batchFiles, blob, filename } = executionResult;
+                    if (!batchFiles || batchFiles.length < 2) {
+                      downloadBlob(blob, filename);
+                      return;
+                    }
+                    setLoading(true);
+                    try {
+                      const zip = await createZipBundle(batchFiles, filename);
+                      downloadBlob(zip.blob, zip.filename);
+                    } catch (err: any) {
+                      setError(err.message || t.common.errorOccurred);
+                    } finally {
+                      setLoading(false);
+                    }
                   }}
                   data-download-result="true"
                   className="flex-1 py-3 px-4 rounded-xl btn-3d-sunset text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-coconut-sm cursor-pointer"
@@ -1858,11 +1898,22 @@ export default function PdfToolbox({
 
                 {executionResult.batchFiles && executionResult.batchFiles.length > 1 && (
                   <button
+                    disabled={loading}
                     onClick={async () => {
-                      await exportBatchFiles(executionResult.batchFiles!, {
-                        zipName: executionResult.filename,
-                        lang,
-                      });
+                      setLoading(true);
+                      try {
+                        const result = await exportBatchFiles(executionResult.batchFiles!, {
+                          zipName: executionResult.filename,
+                          lang,
+                        });
+                        if (result.type === "zip") setError(lang === "en"
+                          ? "Folder export failed. Downloaded a ZIP instead. Check for partial files."
+                          : "文件夹导出失败，已改为下载 ZIP，请核对是否有部分文件已写入。");
+                      } catch (err: any) {
+                        setError(err.message || t.common.errorOccurred);
+                      } finally {
+                        setLoading(false);
+                      }
                     }}
                     className="py-3 px-4 rounded-xl btn-3d-secondary font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer"
                   >

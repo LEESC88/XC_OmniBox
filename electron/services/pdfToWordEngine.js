@@ -4,84 +4,71 @@ const os = require('os');
 const { spawn } = require('child_process');
 const { PDFDocument } = require('pdf-lib');
 
-let _wordComAvailable = null;
-
 async function checkWordComAvailable() {
-  if (process.platform !== 'win32') return false;
-  if (_wordComAvailable !== null) return _wordComAvailable;
+  return (await require('./officeService').health()).engines.windows_word_com_available;
+}
 
-  _wordComAvailable = await new Promise((resolve) => {
-    const child = spawn(
-      'powershell',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'if ($null -ne [Type]::GetTypeFromProgID("Word.Application")) { Write-Output "YES" } else { Write-Output "NO" }',
-      ],
-      { windowsHide: true }
-    );
-
-    let out = '';
-    const timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch (_) {}
-      resolve(false);
-    }, 6000);
-
-    child.stdout.on('data', (d) => {
-      out += d.toString('utf8');
-    });
-    child.on('error', () => {
-      clearTimeout(timer);
-      resolve(false);
-    });
-    child.on('close', () => {
-      clearTimeout(timer);
-      resolve(out.trim().includes('YES'));
-    });
-  });
-
-  return _wordComAvailable;
+function pageRange(total, startPage, endPage) {
+  const startIdx = Number(startPage ?? 0) + 1;
+  const endIdx = endPage == null || endPage === 0 ? total : Number(endPage);
+  if (!Number.isInteger(startIdx) || !Number.isInteger(endIdx) ||
+      startIdx < 1 || endIdx < startIdx || endIdx > total) {
+    throw new RangeError('转换页码范围无效，当前 PDF 共 ' + total + ' 页。');
+  }
+  return { startIdx, endIdx, totalPagesToConvert: endIdx - startIdx + 1 };
 }
 
 async function preparePdfBufferForRange(buffer, startPage, endPage) {
-  let totalPages = 0;
-  let targetPages = 0;
+  const srcDoc = await PDFDocument.load(buffer, { ignoreEncryption: true });
+  const totalPages = srcDoc.getPageCount();
+  const { startIdx, totalPagesToConvert: targetPages } = pageRange(totalPages, startPage, endPage);
+  if (targetPages === totalPages) return { pdfBuffer: buffer, totalPages, targetPages };
+  const subDoc = await PDFDocument.create();
+  const indices = Array.from({ length: targetPages }, (_, i) => startIdx - 1 + i);
+  const copied = await subDoc.copyPages(srcDoc, indices);
+  copied.forEach(page => subDoc.addPage(page));
+  return { pdfBuffer: Buffer.from(await subDoc.save()), totalPages, targetPages };
+}
+
+// docx exchanges the two size arguments when orientation is landscape.
+function wordPageSize(width, height) {
+  return {
+    width: Math.round(Math.min(width, height) * 20),
+    height: Math.round(Math.max(width, height) * 20),
+    orientation: width > height ? 'landscape' : 'portrait',
+  };
+}
+
+function layoutMatrix(page) {
+  const { transform: [a, b, c, d, x, y], height } = page.getViewport({ scale: 1 });
+  return [a, -b, c, -d, x, height - y];
+}
+
+async function imageSection(page, canvasFactory, getDocx) {
+  const { Paragraph, AlignmentType, ImageRun } = getDocx();
+  const { width, height } = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: 2 });
+  const surface = canvasFactory.create(viewport.width, viewport.height);
+  let data;
   try {
-    const srcDoc = await PDFDocument.load(buffer, { ignoreEncryption: true });
-    totalPages = srcDoc.getPageCount();
-    const startIdx = Math.max(1, (Number(startPage) || 0) + 1);
-    const endIdx =
-      endPage !== undefined && endPage !== null && Number(endPage) > 0
-        ? Math.min(totalPages, Number(endPage))
-        : totalPages;
-
-    const clampedStart = Math.min(startIdx, Math.max(1, totalPages));
-    const clampedEnd = Math.max(clampedStart, endIdx);
-    targetPages = clampedEnd - clampedStart + 1;
-
-    if (clampedStart === 1 && clampedEnd === totalPages) {
-      return { pdfBuffer: buffer, totalPages, targetPages };
-    }
-
-    const subDoc = await PDFDocument.create();
-    const indices = [];
-    for (let p = clampedStart - 1; p <= clampedEnd - 1; p++) {
-      indices.push(p);
-    }
-    const copied = await subDoc.copyPages(srcDoc, indices);
-    copied.forEach((page) => subDoc.addPage(page));
-    const slicedBytes = await subDoc.save();
-    return {
-      pdfBuffer: Buffer.from(slicedBytes),
-      totalPages,
-      targetPages,
-    };
-  } catch (_) {
-    return { pdfBuffer: buffer, totalPages: 1, targetPages: 1 };
+    await page.render({ canvasContext: surface.context, viewport, canvasFactory }).promise;
+    data = surface.canvas.toBuffer('image/png');
+  } finally {
+    canvasFactory.destroy(surface);
   }
+  const margin = Math.min(18, width / 10, height / 10);
+  const scale = Math.min((width - 2 * margin) / width, (height - 2 * margin - 8) / height) * 96 / 72;
+  const m = Math.round(margin * 20);
+  return {
+    properties: { page: { size: wordPageSize(width, height), margin: { top: m, bottom: m, left: m, right: m } } },
+    children: [new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { before: 0, after: 0 },
+      children: [new ImageRun({ data, type: 'png', transformation: {
+        width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)),
+      } })],
+    })],
+  };
 }
 
 /**
@@ -512,7 +499,7 @@ async function extractPageGraphicsAndImages(page, pdfjs, pageW, pageH, sharp) {
     return { images, hLines, vLines, fillRects };
   }
 
-  let ctm = [1, 0, 0, 1, 0, 0];
+  let ctm = layoutMatrix(page);
   let fillHex = '000000';
   const stateStack = [];
   const seenImageKeys = new Set();
@@ -1029,15 +1016,10 @@ async function convertPdfToWordViaNativeEngine(
   const pdfDoc = await loadingTask.promise;
   const numPages = pdfDoc.numPages;
 
-  const startIdx = Math.max(1, (Number(startPage) || 0) + 1);
-  const endIdx =
-    endPage !== undefined && endPage !== null && Number(endPage) > 0
-      ? Math.min(numPages, Number(endPage))
-      : numPages;
-  const totalPagesToConvert = Math.max(1, endIdx - startIdx + 1);
-
+  const { startIdx, endIdx, totalPagesToConvert } = pageRange(numPages, startPage, endPage);
   const sections = [];
 
+  let imagePages = 0;
   // 预扫描多页重复出现的顶部页眉文本（最多抽样 12 页，毫秒级完成），确保原生分离至 Word Header
   const repeatedHeaderTexts = new Set();
   if (totalPagesToConvert >= 2) {
@@ -1048,14 +1030,15 @@ async function convertPdfToWordViaNativeEngine(
       sampledCount++;
       try {
         const sp = await pdfDoc.getPage(pn);
-        const sView = sp.view;
-        const sH = sView[3] - sView[1];
+        const sH = sp.getViewport({ scale: 1 }).height;
+        const transform = layoutMatrix(sp);
         const sTc = await sp.getTextContent();
         const topItems = (sTc.items || [])
           .filter((it) => it.str && it.str.trim())
           .map((it) => {
-            const fh = Math.hypot(it.transform[2], it.transform[3]) || 11;
-            return { str: it.str.trim(), left: it.transform[4], top: sH - it.transform[5] - fh * 0.84 };
+            const t = multiplyMatrix(transform, it.transform);
+            const fh = Math.hypot(t[2], t[3]) || 11;
+            return { str: it.str.trim(), left: t[4], top: sH - t[5] - fh * 0.84 };
           })
           .filter((it) => it.top < 80);
         if (topItems.length > 0) {
@@ -1090,15 +1073,23 @@ async function convertPdfToWordViaNativeEngine(
     }
 
     const page = await pdfDoc.getPage(pageNum);
-    const view = page.view; // [x0, y0, pageW, pageH]
-    const pageW = view[2] - view[0];
-    const pageH = view[3] - view[1];
-    const isLandscape = pageW > pageH;
+    const { width: pageW, height: pageH } = page.getViewport({ scale: 1 });
+    const matrix = layoutMatrix(page);
 
     // 1. 解析页面图形、内嵌图片、矢量表格线与色块
     const { images, hLines, vLines, fillRects } = await extractPageGraphicsAndImages(page, pdfjs, pageW, pageH, sharp);
     const textContent = await page.getTextContent();
     const items = textContent.items || [];
+    // Vertical runs cannot be represented by horizontal paragraph reflow.
+    if (page.rotate && items.some(item => {
+      if (!item.str?.trim()) return false;
+      const [a, b] = multiplyMatrix(matrix, item.transform);
+      return a <= 0 || Math.abs(b) > Math.abs(a);
+    })) {
+      sections.push(await imageSection(page, canvasFactory, getDocx));
+      imagePages++;
+      continue;
+    }
 
     // 2. 100% 精确字体元数据解析
     const fontMetaCache = new Map();
@@ -1117,7 +1108,7 @@ async function convertPdfToWordViaNativeEngine(
     for (const it of items) {
       const str = it.str;
       if (!str || !str.trim()) continue;
-      const tx = it.transform;
+      const tx = multiplyMatrix(matrix, it.transform);
       const fontHeight = Math.hypot(tx[2], tx[3]) || 11;
       const left = tx[4];
       const top = pageH - tx[5] - fontHeight * 0.84;
@@ -1153,52 +1144,10 @@ async function convertPdfToWordViaNativeEngine(
       });
     }
 
-    // 纯扫描页兜底
-    if (rawTokens.length === 0 && images.length === 0) {
-      try {
-        const viewport = page.getViewport({ scale: 2.0 });
-        const { canvas, context: ctx } = canvasFactory.create(viewport.width, viewport.height);
-        await page.render({ canvasContext: ctx, viewport, canvasFactory }).promise;
-        const pngBuf = canvas.toBuffer('image/png');
-        const marginPt = 18;
-        const maxW = Math.max(100, pageW - marginPt * 2);
-        const maxH = Math.max(100, pageH - marginPt * 2);
-        const scale = Math.min(maxW / pageW, maxH / pageH);
-
-        sections.push({
-          properties: {
-            page: {
-              size: {
-                width: Math.round(pageW * 20),
-                height: Math.round(pageH * 20),
-                orientation: isLandscape ? 'landscape' : 'portrait',
-              },
-              margin: {
-                top: marginPt * 20,
-                bottom: marginPt * 20,
-                left: marginPt * 20,
-                right: marginPt * 20,
-              },
-            },
-          },
-          children: [
-            new Paragraph({
-              alignment: AlignmentType.CENTER,
-              children: [
-                new ImageRun({
-                  data: pngBuf,
-                  transformation: {
-                    width: Math.round(pageW * scale * (96 / 72)),
-                    height: Math.round(pageH * scale * (96 / 72)),
-                  },
-                  type: 'png',
-                }),
-              ],
-            }),
-          ],
-        });
-        continue;
-      } catch (_) {}
+    if (rawTokens.length === 0) {
+      sections.push(await imageSection(page, canvasFactory, getDocx));
+      imagePages++;
+      continue;
     }
 
     // 4. 先按基线聚类为行，分离原生页眉 (Header) 与页脚 (Footer)，再计算正文真实版心边距
@@ -1818,11 +1767,7 @@ async function convertPdfToWordViaNativeEngine(
     const sectionObj = {
       properties: {
         page: {
-          size: {
-            width: Math.round(pageW * 20),
-            height: Math.round(pageH * 20),
-            orientation: isLandscape ? 'landscape' : 'portrait',
-          },
+          size: wordPageSize(pageW, pageH),
           margin: {
             top: Math.round(marginTopPt * 20),
             bottom: Math.round(marginBottomPt * 20),
@@ -1855,14 +1800,14 @@ async function convertPdfToWordViaNativeEngine(
   }
 
   const doc = new Document({
-    sections: sections.length > 0 ? sections : [{ children: [new Paragraph(fileName)] }],
+    sections,
   });
 
   const docxBuffer = await Packer.toBuffer(doc);
   return {
     buffer: docxBuffer,
     filename: `${fileName.replace(/\.[^/.]+$/, '')}.docx`,
-    engine: 'exact-layout',
+    engine: imagePages ? (imagePages === sections.length ? 'page-image' : 'mixed-layout') : 'exact-layout',
   };
 }
 
@@ -1875,20 +1820,14 @@ async function convertPdfToWordAsImages(
   onProgress
 ) {
   const buffer = Buffer.isBuffer(fileBuffer) ? fileBuffer : Buffer.from(fileBuffer);
-  const { Document, Packer, Paragraph, AlignmentType, ImageRun } = getDocx();
+  const { Document, Packer } = getDocx();
 
   const canvasFactory = new NapiCanvasFactory();
   const loadingTask = getDocumentTask(buffer, { canvasFactory });
   const pdfDoc = await loadingTask.promise;
   const numPages = pdfDoc.numPages;
 
-  const startIdx = Math.max(1, (Number(startPage) || 0) + 1);
-  const endIdx =
-    endPage !== undefined && endPage !== null && Number(endPage) > 0
-      ? Math.min(numPages, Number(endPage))
-      : numPages;
-  const totalPagesToConvert = Math.max(1, endIdx - startIdx + 1);
-
+  const { startIdx, endIdx, totalPagesToConvert } = pageRange(numPages, startPage, endPage);
   const sections = [];
 
   for (let pageNum = startIdx; pageNum <= endIdx; pageNum++) {
@@ -1901,58 +1840,11 @@ async function convertPdfToWordAsImages(
     }
 
     const page = await pdfDoc.getPage(pageNum);
-    const view = page.view;
-    const pageW = view[2] - view[0];
-    const pageH = view[3] - view[1];
-    const isLandscape = pageW > pageH;
-
-    const viewport = page.getViewport({ scale: 2.0 });
-    const { canvas, context: ctx } = canvasFactory.create(viewport.width, viewport.height);
-    await page.render({ canvasContext: ctx, viewport, canvasFactory }).promise;
-    const pngBuf = canvas.toBuffer('image/png');
-
-    const marginPt = 18;
-    const availW = Math.max(100, pageW - marginPt * 2);
-    const availH = Math.max(100, pageH - marginPt * 2);
-    const fitScale = Math.min(availW / pageW, availH / pageH);
-
-    sections.push({
-      properties: {
-        page: {
-          size: {
-            width: Math.round(pageW * 20),
-            height: Math.round(pageH * 20),
-            orientation: isLandscape ? 'landscape' : 'portrait',
-          },
-          margin: {
-            top: marginPt * 20,
-            bottom: marginPt * 20,
-            left: marginPt * 20,
-            right: marginPt * 20,
-          },
-        },
-      },
-      children: [
-        new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { before: 0, after: 0 },
-          children: [
-            new ImageRun({
-              data: pngBuf,
-              transformation: {
-                width: Math.round(pageW * fitScale * (96 / 72)),
-                height: Math.round(pageH * fitScale * (96 / 72)),
-              },
-              type: 'png',
-            }),
-          ],
-        }),
-      ],
-    });
+    sections.push(await imageSection(page, canvasFactory, getDocx));
   }
 
   const doc = new Document({
-    sections: sections.length > 0 ? sections : [{ children: [new Paragraph(fileName)] }],
+    sections,
   });
 
   const docxBuffer = await Packer.toBuffer(doc);

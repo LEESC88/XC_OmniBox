@@ -19,32 +19,69 @@ function getZipArchive() {
   return _ZipArchive;
 }
 
+// Let text inputs bypass spreadsheet date and scientific-notation guessing.
+// Preserve native Excel cell types, including strings that look numeric.
+function readTable(buffer, targetSheetName, headerRowIndex) {
+  const binary = (buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04) ||
+    (buffer[0] === 0xd0 && buffer[1] === 0xcf && buffer[2] === 0x11 && buffer[3] === 0xe0) || buffer[0] === 0x09 && buffer[1] === 0x08;
+  const workbook = XLSX.read(buffer, {
+    type: 'buffer', cellDates: true, dense: true,
+    ...(!binary ? { raw: true, codepage: 65001 } : {}),
+  });
+  const sheetNames = workbook.SheetNames;
+  if (!sheetNames?.length) throw new Error('表格中未包含有效的 Sheet 工作表');
+  const sheetName = sheetNames.includes(targetSheetName) ? targetSheetName : sheetNames[0];
+  const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: '', blankrows: false });
+  if (!binary) {
+    for (let i = headerRowIndex + 1; i < rows.length; i++) {
+      const row = rows[i];
+      for (let j = 0; j < row.length; j++) {
+        const val = row[j];
+        if (typeof val === 'string' && /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(val) &&
+            val.replace(/[-.]/g, '').length < 15) row[j] = Number(val);
+      }
+    }
+  }
+  return { sheetNames, sheetName, rows };
+}
+
+function uniqueHeaders(row) {
+  const names = row.map((cell, i) => String(cell ?? '').trim() || '第 ' + (i + 1) + ' 列');
+  const reserved = new Set(names);
+  const used = new Set();
+  const counts = new Map();
+  return names.map(name => {
+    let candidate = name;
+    let n = counts.get(name) || 1;
+    while (used.has(candidate)) {
+      do { candidate = name + ' (' + (++n) + ')'; } while (reserved.has(candidate));
+    }
+    counts.set(name, n);
+    used.add(candidate);
+    return candidate;
+  });
+}
+
+function outputName(label, used) {
+  const base = label.replace(/[\\/:*?"<>|\[\]\x00-\x1f]/g, '_').replace(/^[']+|[.' ]+$/g, '').slice(0, 100) || '未分类';
+  const stem = /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(base) ? '_' + base : base;
+  let name = stem;
+  let number = 1;
+  while (used.has(name.toLowerCase())) name = stem + ' (' + (++number) + ')';
+  used.add(name.toLowerCase());
+  return name;
+}
+
 class SpreadsheetService {
   /**
    * 探测分析表格结构 (Sheet 清单、列头、前数行预览)
    */
   static async probeSpreadsheet({ fileBuffer, fileName = 'table.xlsx', headerRowIndex = 0, targetSheetName }) {
     const buffer = Buffer.isBuffer(fileBuffer) ? fileBuffer : Buffer.from(fileBuffer);
-    const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true, dense: true });
-
-    const sheetNames = workbook.SheetNames;
-    if (!sheetNames || sheetNames.length === 0) {
-      throw new Error('表格中未包含有效的 Sheet 工作表');
-    }
-
-    const activeSheet = targetSheetName && sheetNames.includes(targetSheetName)
-      ? targetSheetName
-      : sheetNames[0];
-
-    const worksheet = workbook.Sheets[activeSheet];
-    const rows = XLSX.utils.sheet_to_json(worksheet, {
-      header: 1,
-      defval: '',
-      blankrows: false,
-    });
+    const { sheetNames, sheetName: activeSheet, rows } = readTable(buffer, targetSheetName, headerRowIndex);
 
     const totalRows = rows.length;
-    const headerRow = (rows[headerRowIndex] || []).map((c) => String(c ?? '').trim());
+    const headerRow = uniqueHeaders(rows[headerRowIndex] || []);
     const totalCols = headerRow.length;
 
     const previewDataRows = rows.slice(headerRowIndex + 1, headerRowIndex + 6);
@@ -105,14 +142,8 @@ class SpreadsheetService {
         });
       }
       const buffer = Buffer.isBuffer(f.buffer) ? f.buffer : Buffer.from(f.buffer);
-      const wb = XLSX.read(buffer, { type: 'buffer', cellDates: true, dense: true });
-      if (!wb.SheetNames || wb.SheetNames.length === 0) continue;
-      const sheetName = targetSheetName && wb.SheetNames.includes(targetSheetName)
-        ? targetSheetName
-        : wb.SheetNames[0];
-      const ws = wb.Sheets[sheetName];
-      const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', blankrows: false });
-      const fileHeader = (rawRows[headerRowIndex] || []).map((c) => String(c ?? '').trim());
+      const { rows: rawRows } = readTable(buffer, targetSheetName, headerRowIndex);
+      const fileHeader = uniqueHeaders(rawRows[headerRowIndex] || []);
       parsedTables.push({
         name: f.name || `table_${i + 1}.xlsx`,
         rawRows,
@@ -148,9 +179,14 @@ class SpreadsheetService {
       throw new Error('未找到可合并的共有表头列，请检查对齐模式');
     }
 
-    const mergedRows = [];
     const finalHeaderRow = appendSourceCol ? [...unifiedHeaders, sourceColName] : unifiedHeaders;
-    mergedRows.push(finalHeaderRow);
+    const outputWs = XLSX.utils.aoa_to_sheet([finalHeaderRow], { dense: true });
+    const batch = [];
+    function flushRows() {
+      if (!batch.length) return;
+      XLSX.utils.sheet_add_aoa(outputWs, batch, { origin: -1, dense: true });
+      batch.length = 0;
+    }
 
     const seenRowSignatures = new Set();
     let totalMergedRowsCount = 0;
@@ -167,13 +203,14 @@ class SpreadsheetService {
         });
       }
 
-      const colMap = {};
+      const colMap = Object.create(null);
       unifiedHeaders.forEach((uh) => {
         colMap[uh] = pt.validColumns.findIndex((c) => c.name === uh);
       });
 
-      const dataRows = pt.rawRows.slice(headerRowIndex + 1);
-      for (const row of dataRows) {
+      for (let rowIndex = headerRowIndex + 1; rowIndex < pt.rawRows.length; rowIndex++) {
+        const row = pt.rawRows[rowIndex];
+        pt.rawRows[rowIndex] = null;
         const isAllBlank = row.every((c) => c === '' || c === null || c === undefined);
         if (isAllBlank) continue;
 
@@ -192,13 +229,15 @@ class SpreadsheetService {
           alignedRow.push(pt.name);
         }
 
-        mergedRows.push(alignedRow);
+        batch.push(alignedRow);
+        if (batch.length >= 1024) flushRows();
         totalMergedRowsCount++;
       }
     }
 
+    flushRows();
+    seenRowSignatures.clear();
     const outputWb = XLSX.utils.book_new();
-    const outputWs = XLSX.utils.aoa_to_sheet(mergedRows);
     XLSX.utils.book_append_sheet(outputWb, outputWs, '合并汇总');
 
     const outBuffer = XLSX.write(outputWb, { bookType: 'xlsx', type: 'buffer' });
@@ -242,12 +281,7 @@ class SpreadsheetService {
     onProgress
   ) {
     const buffer = Buffer.isBuffer(fileBuffer) ? fileBuffer : Buffer.from(fileBuffer);
-    const wb = XLSX.read(buffer, { type: 'buffer', cellDates: true, dense: true });
-    const sheetName = targetSheetName && wb.SheetNames.includes(targetSheetName)
-      ? targetSheetName
-      : wb.SheetNames[0];
-    const ws = wb.Sheets[sheetName];
-    const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', blankrows: false });
+    const { rows: rawRows, sheetName } = readTable(buffer, targetSheetName, headerRowIndex);
 
     if (rawRows.length <= headerRowIndex) {
       throw new Error('表格数据行数不足，无法拆分');
@@ -257,15 +291,14 @@ class SpreadsheetService {
     const dataRows = rawRows.slice(headerRowIndex + 1);
     const baseFileName = fileName.replace(/\.[^/.]+$/, '');
 
-    const groups = {};
+    const groups = Object.create(null);
     for (const r of dataRows) {
       const isBlank = r.every((c) => c === '' || c === null || c === undefined);
       if (isBlank) continue;
       const rawVal = r[splitColIndex];
-      // 过滤文件名及 Excel 工作表名禁止的特殊字符 (: \ / ? * [ ] " < > |)
       const key = (rawVal === undefined || rawVal === null || String(rawVal).trim() === '')
         ? '未分类'
-        : String(rawVal).trim().replace(/[\\/:*?"<>|\[\]]/g, '_');
+        : String(rawVal).trim();
 
       if (!groups[key]) groups[key] = [];
       groups[key].push(r);
@@ -277,6 +310,7 @@ class SpreadsheetService {
     }
 
     const items = [];
+    const usedNames = new Set();
     for (let i = 0; i < groupKeys.length; i++) {
       const key = groupKeys[i];
       if (onProgress) {
@@ -291,10 +325,11 @@ class SpreadsheetService {
       const newWb = XLSX.utils.book_new();
       const sheetData = includeHeader ? [headerRow, ...groups[key]] : groups[key];
       const newWs = XLSX.utils.aoa_to_sheet(sheetData);
-      const safeSheetName = key.slice(0, 30) || 'Sheet1';
+      const safeKey = outputName(key, usedNames);
+      const safeSheetName = safeKey.slice(0, 30).replace(/'+$/, '') || 'Sheet1';
       XLSX.utils.book_append_sheet(newWb, newWs, safeSheetName);
       const fileBuf = XLSX.write(newWb, { bookType: 'xlsx', type: 'buffer' });
-      const singleName = prefixWithOriginalName ? `${baseFileName}_${key}.xlsx` : `${key}.xlsx`;
+      const singleName = prefixWithOriginalName ? `${baseFileName}_${safeKey}.xlsx` : `${safeKey}.xlsx`;
       items.push({
         key,
         filename: singleName,
@@ -359,15 +394,10 @@ class SpreadsheetService {
    */
   static async probeSplitGroups({ fileBuffer, splitColIndex = 0, headerRowIndex = 0, targetSheetName }) {
     const buffer = Buffer.isBuffer(fileBuffer) ? fileBuffer : Buffer.from(fileBuffer);
-    const wb = XLSX.read(buffer, { type: 'buffer', cellDates: true, dense: true });
-    const sheetName = targetSheetName && wb.SheetNames.includes(targetSheetName)
-      ? targetSheetName
-      : wb.SheetNames[0];
-    const ws = wb.Sheets[sheetName];
-    const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', blankrows: false });
+    const { rows: rawRows, sheetName } = readTable(buffer, targetSheetName, headerRowIndex);
 
     const dataRows = rawRows.slice(headerRowIndex + 1);
-    const countMap = {};
+    const countMap = Object.create(null);
 
     for (const r of dataRows) {
       const isBlank = r.every((c) => c === '' || c === null || c === undefined);

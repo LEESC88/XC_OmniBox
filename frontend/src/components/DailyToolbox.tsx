@@ -274,8 +274,12 @@ export default function DailyToolbox({
 
   // 实时生成自定义二维码
   useEffect(() => {
-    if (activeTab !== "qrcode" || qrMode !== "create" || !qrText.trim()) return;
-    generateCustomQrCode({
+    if (activeTab !== "qrcode" || qrMode !== "create") return;
+    setQrResultUrl("");
+    setQrResultBlob(null);
+    if (!qrText.trim()) return;
+    let active = true;
+    const timer = setTimeout(() => generateCustomQrCode({
       text: qrText,
       size: qrSize,
       fgColor: qrFgColor,
@@ -290,9 +294,13 @@ export default function DailyToolbox({
       borderColor: qrBorderColor,
       borderRadius: qrBorderRadius,
     }).then(({ dataUrl, blob }) => {
+      if (!active) return;
       setQrResultUrl(dataUrl);
       setQrResultBlob(blob);
-    });
+    }).catch(() => {
+      if (active) { setQrResultUrl(""); setQrResultBlob(null); }
+    }), 140);
+    return () => { active = false; clearTimeout(timer); };
   }, [activeTab, qrMode, qrText, qrFgColor, qrBgColor, qrGradient, qrGradColor, qrLogoFile, qrSize, qrDotStyle, qrMargin, qrBorderWidth, qrBorderColor, qrBorderRadius, qrErrorLevel]);
 
   // 处理图片二维码本地解码
@@ -416,7 +424,22 @@ Nevertheless, synthetic code introduces critical risks around logical hallucinat
     }
   };
 
-  const diffResult = computeTextDiff(diffOriginal, diffModified, diffMode);
+  const [diffResult, setDiffResult] = useState<Awaited<ReturnType<typeof computeTextDiff>>>({
+    changes: [], addedCount: 0, removedCount: 0,
+  });
+  const [diffError, setDiffError] = useState("");
+  useEffect(() => {
+    if (activeTab !== "diff") return;
+    let active = true;
+    const timer = setTimeout(() => {
+      computeTextDiff(diffOriginal, diffModified, diffMode).then(result => {
+        if (active) { setDiffResult(result); setDiffError(""); }
+      }).catch(error => {
+        if (active) setDiffError(error.message);
+      });
+    }, 150);
+    return () => { active = false; clearTimeout(timer); };
+  }, [activeTab, diffOriginal, diffModified, diffMode]);
 
   // =======================================================
   // 4. 目录智能归类大师状态与逻辑
@@ -432,10 +455,21 @@ Nevertheless, synthetic code introduces critical risks around logical hallucinat
   const [organizeSearch, setOrganizeSearch] = useState<string>("");
   const organizeFolderInputRef = useRef<HTMLInputElement>(null);
 
-  const organizePlan = React.useMemo(() => {
-    return generateOrganizePlan(organizeFiles, organizeRule, organizeFolderPath, {
-      onlyTopLevel: organizeOnlyTopLevel,
-    });
+  const [organizePlan, setOrganizePlan] = useState<OrganizePlanItem[]>([]);
+  useEffect(() => {
+    let active = true;
+    setOrganizePlan([]);
+    setConfirmOrganizeOpen(false);
+    if (organizeFiles.length) {
+      generateOrganizePlan(organizeFiles, organizeRule, organizeFolderPath, {
+        onlyTopLevel: organizeOnlyTopLevel,
+      }).then(plan => {
+        if (active) setOrganizePlan(plan);
+      }).catch(error => {
+        if (active) setError(error.message);
+      });
+    }
+    return () => { active = false; };
   }, [organizeFiles, organizeRule, organizeFolderPath, organizeOnlyTopLevel]);
 
   const filteredOrganizePlan = React.useMemo(() => {
@@ -509,12 +543,16 @@ Nevertheless, synthetic code introduces critical risks around logical hallucinat
     setError(null);
     setOrganizeSuccessMsg(null);
     try {
-      if (typeof window !== "undefined" && (window as any).electronAPI?.organizeExecute && organizeFolderPath) {
+      if (typeof window !== "undefined" && (window as any).electronAPI?.organizeExecute && organizeFolderPath && !organizePlan.some(item => item.fileObj)) {
         const tasks = organizePlan.map((p) => ({
           sourcePath: p.sourcePath,
           targetPath: p.targetFullPath || `${organizeFolderPath}/${p.targetRelativePath}`,
         }));
         const res = await (window as any).electronAPI.organizeExecute({ tasks });
+        if (res?.errorCount) {
+          setError(res.errors.map((item: { source: string; error: string }) =>
+            item.source + " — " + item.error).join("\n"));
+        }
         if (res?.success || (typeof res?.count === "number" && res.count > 0)) {
           const count = res?.count ?? res?.successCount ?? res?.executed?.length ?? tasks.length;
           setOrganizeSuccessMsg(
@@ -2549,7 +2587,8 @@ Nevertheless, synthetic code introduces critical risks around logical hallucinat
               </span>
             </div>
             <div className="p-4 bg-coconut-100/50 dark:bg-darkbg-canvas rounded-2xl border border-coconut-200/80 dark:border-darkbg-border font-mono text-xs sm:text-sm leading-relaxed max-h-80 overflow-y-auto whitespace-pre-wrap">
-              {diffResult.changes.map((part, index) => {
+              {diffError && <span role="alert">{diffError}</span>}
+              {!diffError && diffResult.changes.map((part, index) => {
                 if (diffChangesOnly && !part.added && !part.removed) {
                   const linesCount = (part.value.match(/\n/g) || []).length;
                   if (linesCount > 2) {

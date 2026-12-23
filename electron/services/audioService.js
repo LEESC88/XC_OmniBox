@@ -1,4 +1,8 @@
 class AudioService {
+  static decodeAudio(payload) {
+    return require('./mediaDecoder').decodeAudio(payload);
+  }
+
   /**
    * 将 Float32Array PCM 数据编码为 16-bit 线性 PCM WAV 格式 Buffer
    */
@@ -55,32 +59,24 @@ class AudioService {
     const mp3encoder = new Mp3Encoder(numChannels, sampleRate, kbps);
     const mp3Chunks = [];
 
-    // 将 Float32 转换为 Int16
-    const leftInt16 = new Int16Array(numFrames);
-    for (let i = 0; i < numFrames; i++) {
-      const s = Math.max(-1, Math.min(1, channelDataBuffers[0][i]));
-      leftInt16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-    }
-
-    let rightInt16 = null;
-    if (numChannels > 1 && channelDataBuffers[1]) {
-      rightInt16 = new Int16Array(numFrames);
-      for (let i = 0; i < numFrames; i++) {
-        const s = Math.max(-1, Math.min(1, channelDataBuffers[1][i]));
-        rightInt16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-      }
-    }
-
+    // Reuse two codec frames instead of allocating a second copy of the full track.
     const blockSize = 1152;
-    for (let i = 0; i < numFrames; i += blockSize) {
-      const leftChunk = leftInt16.subarray(i, i + blockSize);
-      let mp3buf;
-      if (numChannels === 1 || !rightInt16) {
-        mp3buf = mp3encoder.encodeBuffer(leftChunk);
-      } else {
-        const rightChunk = rightInt16.subarray(i, i + blockSize);
-        mp3buf = mp3encoder.encodeBuffer(leftChunk, rightChunk);
+    const left = new Int16Array(blockSize);
+    const right = numChannels > 1 && channelDataBuffers[1] ? new Int16Array(blockSize) : null;
+    function pcmFrame(samples, dest, start, length) {
+      for (let i = 0; i < length; i++) {
+        const value = Math.max(-1, Math.min(1, samples[start + i]));
+        dest[i] = value < 0 ? value * 0x8000 : value * 0x7fff;
       }
+      return length === blockSize ? dest : dest.subarray(0, length);
+    }
+
+    for (let i = 0; i < numFrames; i += blockSize) {
+      const length = Math.min(blockSize, numFrames - i);
+      const leftChunk = pcmFrame(channelDataBuffers[0], left, i, length);
+      const mp3buf = right
+        ? mp3encoder.encodeBuffer(leftChunk, pcmFrame(channelDataBuffers[1], right, i, length))
+        : mp3encoder.encodeBuffer(leftChunk);
       if (mp3buf.length > 0) {
         mp3Chunks.push(Buffer.from(mp3buf));
       }
@@ -97,6 +93,10 @@ class AudioService {
   /**
    * 导出音频统一入口
    */
+  static async convertFile(payload) {
+    return require('./mediaDecoder').convertFile(payload);
+  }
+
   static async exportAudio({
     sampleRate = 44100,
     channels = 2,
@@ -140,7 +140,7 @@ class AudioService {
   /**
    * 音频裁剪处理
    */
-  static trimAudio({ channelData, sampleRate, startSec, endSec }) {
+  static trimAudio({ channelData, sampleRate, startSec, endSec, fadeInSec = 0, fadeOutSec = 0 }) {
     const startSample = Math.max(0, Math.round(startSec * sampleRate));
     const firstChanLength = channelData[0].length;
     const endSample = Math.min(firstChanLength, Math.round(endSec * sampleRate));
@@ -150,6 +150,10 @@ class AudioService {
       const arr = ch instanceof Float32Array ? ch : new Float32Array(ch);
       const sub = new Float32Array(newLength);
       sub.set(arr.subarray(startSample, endSample));
+      const fadeIn = Math.floor(fadeInSec * sampleRate);
+      const fadeOut = Math.floor(fadeOutSec * sampleRate);
+      for (let i = 0; i < Math.min(fadeIn, newLength); i++) sub[i] *= i / fadeIn;
+      for (let i = 1; i <= Math.min(fadeOut, newLength); i++) sub[newLength - i] *= i / fadeOut;
       return sub;
     });
 
@@ -250,6 +254,7 @@ class AudioService {
    * 变调变速 (时间重采样)
    */
   static changeSpeed({ channelData, sampleRate, speed = 1.0 }) {
+    if (!Number.isFinite(speed) || speed < 0.1 || speed > 16) throw new Error('无效的倍速');
     if (speed === 1.0) {
       return { channelData, sampleRate, length: channelData[0].length };
     }
@@ -282,33 +287,45 @@ class AudioService {
   /**
    * 人声清晰度增强 (3段均衡器滤波)
    */
-  static enhanceVoiceClarity({ channelData, sampleRate }) {
-    const numChannels = channelData.length;
-    const numFrames = channelData[0].length;
-    const resultChannels = [];
-
-    for (let ch = 0; ch < numChannels; ch++) {
-      const src = channelData[ch] instanceof Float32Array ? channelData[ch] : new Float32Array(channelData[ch]);
-      const dest = new Float32Array(numFrames);
-
-      // 简单的中高频适度增益与低频轻度衰减模拟人声润色
-      let prev = 0;
-      for (let i = 0; i < numFrames; i++) {
-        const sample = src[i];
-        // 高通轻微过滤低频爆破音 (<100Hz)
-        const hp = sample - prev * 0.95;
-        prev = sample;
-        // 中频人声区提亮
-        dest[i] = Math.max(-1, Math.min(1, hp * 1.25));
+  static enhanceVoiceClarity({ channelData, sampleRate, filterRumble = true, boostPresence = true, compressDynamics = true }) {
+    const channels = channelData.map(samples => {
+      const result = new Float32Array(samples);
+      function biquad(frequency, q, gain) {
+        const omega = 2 * Math.PI * frequency / sampleRate;
+        const cos = Math.cos(omega);
+        const alpha = Math.sin(omega) / (2 * q);
+        const a = 10 ** (gain / 40);
+        const a0 = 1 + alpha / a;
+        const a1 = -2 * cos;
+        const a2 = 1 - alpha / a;
+        const [b0, b1, b2] = gain
+          ? [1 + alpha * a, a1, 1 - alpha * a]
+          : [(1 + cos) / 2, -1 - cos, (1 + cos) / 2];
+        let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        for (let i = 0; i < result.length; i++) {
+          const x = result[i];
+          const y = (b0*x + b1*x1 + b2*x2 - a1*y1 - a2*y2) / a0;
+          result[i] = y;
+          x2 = x1; x1 = x; y2 = y1; y1 = y;
+        }
       }
-      resultChannels.push(dest);
-    }
-
-    return {
-      channelData: resultChannels,
-      sampleRate,
-      length: numFrames,
-    };
+      if (filterRumble) biquad(100, 0.707, 0);
+      if (boostPresence) biquad(3000, 1, 3.5);
+      if (compressDynamics) {
+        const attack = Math.exp(-1 / (0.005 * sampleRate));
+        const release = Math.exp(-1 / (0.15 * sampleRate));
+        let gain = 1;
+        for (let i = 0; i < result.length; i++) {
+          const level = Math.abs(result[i]);
+          const target = level > 0.126 ? (0.126 / level) ** 0.75 : 1;
+          const factor = target < gain ? attack : release;
+          gain = gain * factor + target * (1 - factor);
+          result[i] *= gain;
+        }
+      }
+      return result;
+    });
+    return { channelData: channels, sampleRate, length: channels[0].length };
   }
 
   /**
